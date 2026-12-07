@@ -1,0 +1,604 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Checkbox,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControl,
+  FormControlLabel,
+  Grid2 as Grid,
+  IconButton,
+  InputLabel,
+  MenuItem,
+  Pagination,
+  Select,
+  Stack,
+  Switch,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  TextField,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import PersonAddIcon from '@mui/icons-material/PersonAdd';
+import UploadFileIcon from '@mui/icons-material/UploadFile';
+import EditIcon from '@mui/icons-material/Edit';
+import SendIcon from '@mui/icons-material/Send';
+import QrCode2Icon from '@mui/icons-material/QrCode2';
+import { api, getErrorMessage } from '../../api/client.js';
+import { PageHeader } from '../../components/common/PageHeader.jsx';
+
+export function AttendeesPage() {
+  const [events, setEvents] = useState([]);
+  const [selectedEventId, setSelectedEventId] = useState('');
+  const [search, setSearch] = useState('');
+  const [mealStatus, setMealStatus] = useState('all');
+  const [page, setPage] = useState(1);
+  const [attendeesData, setAttendeesData] = useState({ items: [], pagination: { totalPages: 1 } });
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  // Add / Edit attendee dialog
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState({
+    eventId: '',
+    name: '',
+    email: '',
+    phone: '',
+    attendeeCode: '',
+    lunchEligible: true,
+    dinnerEligible: true,
+    isActive: true,
+  });
+
+  // Bulk upload dialog
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkEventId, setBulkEventId] = useState('');
+  const [bulkFile, setBulkFile] = useState(null);
+  const [bulkPreview, setBulkPreview] = useState(null);
+  const [bulkLoading, setBulkLoading] = useState(false);
+
+  // QR preview dialog
+  const [qrPreview, setQrPreview] = useState(null);
+
+  const loadEvents = useCallback(async () => {
+    const res = await api.get('/events');
+    const list = res.data.data.events || [];
+    setEvents(list);
+    if (list.length && !bulkEventId) setBulkEventId(list[0]._id);
+  }, [bulkEventId]);
+
+  const loadAttendees = useCallback(async () => {
+    try {
+      const res = await api.get('/attendees', {
+        params: {
+          ...(selectedEventId ? { eventId: selectedEventId } : {}),
+          ...(search ? { search } : {}),
+          mealStatus,
+          page,
+          limit: 20,
+        },
+      });
+      setAttendeesData(res.data.data);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to load attendees'));
+    }
+  }, [selectedEventId, search, mealStatus, page]);
+
+  useEffect(() => {
+    loadEvents();
+  }, [loadEvents]);
+
+  useEffect(() => {
+    loadAttendees();
+  }, [loadAttendees]);
+
+  const openAdd = () => {
+    setEditing(null);
+    setForm({
+      eventId: selectedEventId || events[0]?._id || '',
+      name: '',
+      email: '',
+      phone: '',
+      attendeeCode: '',
+      lunchEligible: true,
+      dinnerEligible: true,
+      isActive: true,
+    });
+    setDialogOpen(true);
+  };
+
+  const openEdit = (att) => {
+    setEditing(att);
+    setForm({
+      eventId: att.eventId?._id || att.eventId,
+      name: att.name,
+      email: att.email,
+      phone: att.phone,
+      attendeeCode: att.attendeeCode,
+      lunchEligible: att.lunchEligible,
+      dinnerEligible: att.dinnerEligible,
+      isActive: att.isActive,
+    });
+    setDialogOpen(true);
+  };
+
+  const handleSaveAttendee = async (e) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    try {
+      if (editing) {
+        await api.patch(`/attendees/${editing._id}`, {
+          name: form.name,
+          email: form.email,
+          phone: form.phone,
+          lunchEligible: form.lunchEligible,
+          dinnerEligible: form.dinnerEligible,
+          isActive: form.isActive,
+        });
+        setNotice('Attendee updated.');
+      } else {
+        await api.post(`/attendees/event/${form.eventId}`, {
+          name: form.name,
+          email: form.email,
+          phone: form.phone,
+          ...(form.attendeeCode ? { attendeeCode: form.attendeeCode } : {}),
+          lunchEligible: form.lunchEligible,
+          dinnerEligible: form.dinnerEligible,
+        });
+        setNotice('Attendee registered, QR generated, and Email/SMS queued.');
+      }
+      setDialogOpen(false);
+      await loadAttendees();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to save attendee'));
+    }
+  };
+
+  const handleValidateBulk = async () => {
+    if (!bulkFile || !bulkEventId) return;
+    setBulkLoading(true);
+    setError('');
+    try {
+      const fd = new FormData();
+      fd.append('file', bulkFile);
+      const res = await api.post(`/attendees/event/${bulkEventId}/validate-upload`, fd);
+      setBulkPreview(res.data.data);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to validate spreadsheet'));
+    } finally {
+      setBulkLoading(false);
+    }
+  };
+
+  const handleCommitBulk = async () => {
+    if (!bulkFile || !bulkEventId) return;
+    setBulkLoading(true);
+    setError('');
+    try {
+      const fd = new FormData();
+      fd.append('file', bulkFile);
+      const res = await api.post(`/attendees/event/${bulkEventId}/bulk-import`, fd);
+      const d = res.data.data;
+      setNotice(`Imported ${d.importedCount} attendees (${d.duplicateCount} duplicates, ${d.invalidCount} invalid skipped).`);
+      setBulkOpen(false);
+      setBulkPreview(null);
+      setBulkFile(null);
+      await loadAttendees();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Bulk import failed'));
+    } finally {
+      setBulkLoading(false);
+    }
+  };
+
+  const handleResend = async (attendeeId) => {
+    try {
+      await api.post(`/notifications/attendee/${attendeeId}/resend`, {});
+      setNotice('Email and SMS invitations re-queued for delivery.');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to resend invitations'));
+    }
+  };
+
+  const handleViewQR = async (attendeeId) => {
+    try {
+      const res = await api.get(`/qr/attendee/${attendeeId}`);
+      setQrPreview(res.data.data);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Unable to load QR pass'));
+    }
+  };
+
+  return (
+    <Box>
+      <PageHeader
+        title="Attendee Management"
+        subtitle="Register attendees, validate CSV/Excel bulk uploads, and track meal redemption status"
+        actions={
+          <Stack direction="row" spacing={1.5}>
+            <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => setBulkOpen(true)}>
+              Bulk Upload (CSV/Excel)
+            </Button>
+            <Button variant="contained" startIcon={<PersonAddIcon />} onClick={openAdd} disabled={!events.length}>
+              Add Attendee
+            </Button>
+          </Stack>
+        }
+      />
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
+
+      <Card sx={{ mb: 2.5 }}>
+        <CardContent>
+          <Grid container spacing={2}>
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Event</InputLabel>
+                <Select
+                  label="Event"
+                  value={selectedEventId}
+                  onChange={(e) => {
+                    setSelectedEventId(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <MenuItem value="">All Events</MenuItem>
+                  {events.map((ev) => (
+                    <MenuItem key={ev._id} value={ev._id}>
+                      {ev.name}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <TextField
+                size="small"
+                fullWidth
+                label="Search Name, Email, Mobile, or ID"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Meal Status</InputLabel>
+                <Select
+                  label="Meal Status"
+                  value={mealStatus}
+                  onChange={(e) => {
+                    setMealStatus(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <MenuItem value="all">All Attendees</MenuItem>
+                  <MenuItem value="lunch_collected">Lunch Collected</MenuItem>
+                  <MenuItem value="dinner_collected">Dinner Collected</MenuItem>
+                  <MenuItem value="both_collected">Both Collected</MenuItem>
+                  <MenuItem value="none_collected">No Meal Collected</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+          </Grid>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <Box sx={{ overflowX: 'auto' }}>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>ID</TableCell>
+                <TableCell>Attendee</TableCell>
+                <TableCell>Event</TableCell>
+                <TableCell>Lunch</TableCell>
+                <TableCell>Dinner</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell align="right">Actions</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {attendeesData.items.map((att) => (
+                <TableRow key={att._id} hover>
+                  <TableCell sx={{ fontWeight: 700 }}>{att.attendeeCode}</TableCell>
+                  <TableCell>
+                    <Typography variant="body2" fontWeight={600}>
+                      {att.name}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {att.email} • {att.phone}
+                    </Typography>
+                  </TableCell>
+                  <TableCell>{att.eventId?.name || '-'}</TableCell>
+                  <TableCell>
+                    {!att.lunchEligible ? (
+                      <Chip size="small" label="Ineligible" />
+                    ) : att.lunchCollectedAt ? (
+                      <Chip size="small" label="Collected" color="success" />
+                    ) : (
+                      <Chip size="small" label="Pending" variant="outlined" color="primary" />
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {!att.dinnerEligible ? (
+                      <Chip size="small" label="Ineligible" />
+                    ) : att.dinnerCollectedAt ? (
+                      <Chip size="small" label="Collected" color="success" />
+                    ) : (
+                      <Chip size="small" label="Pending" variant="outlined" color="primary" />
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <Chip
+                      size="small"
+                      label={att.isActive ? 'Active' : 'Inactive'}
+                      color={att.isActive ? 'success' : 'default'}
+                    />
+                  </TableCell>
+                  <TableCell align="right">
+                    <Tooltip title="Preview QR Pass">
+                      <IconButton size="small" onClick={() => handleViewQR(att._id)}>
+                        <QrCode2Icon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Resend Email & SMS QR">
+                      <IconButton size="small" onClick={() => handleResend(att._id)}>
+                        <SendIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Edit / Deactivate">
+                      <IconButton size="small" onClick={() => openEdit(att)}>
+                        <EditIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {attendeesData.items.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
+                    No attendees found.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </Box>
+        <Stack alignItems="center" sx={{ py: 2 }}>
+          <Pagination
+            count={attendeesData.pagination?.totalPages || 1}
+            page={page}
+            onChange={(_e, val) => setPage(val)}
+          />
+        </Stack>
+      </Card>
+
+      {/* Add / Edit Attendee Modal */}
+      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
+        <Box component="form" onSubmit={handleSaveAttendee}>
+          <DialogTitle>{editing ? 'Edit Attendee' : 'Add Attendee'}</DialogTitle>
+          <DialogContent dividers>
+            <Stack spacing={2} sx={{ pt: 0.5 }}>
+              {!editing && (
+                <FormControl fullWidth required>
+                  <InputLabel>Event</InputLabel>
+                  <Select
+                    label="Event"
+                    value={form.eventId}
+                    onChange={(e) => setForm({ ...form, eventId: e.target.value })}
+                  >
+                    {events.map((ev) => (
+                      <MenuItem key={ev._id} value={ev._id}>
+                        {ev.name} ({ev.registeredCount}/{ev.maxAttendees})
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+              <TextField
+                label="Full Name"
+                required
+                fullWidth
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
+              <TextField
+                label="Email Address"
+                type="email"
+                required
+                fullWidth
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
+              <TextField
+                label="Mobile Number (e.g. +15551234567)"
+                required
+                fullWidth
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              />
+              {!editing && (
+                <TextField
+                  label="Custom Attendee ID (optional — auto-generated if blank)"
+                  fullWidth
+                  value={form.attendeeCode}
+                  onChange={(e) => setForm({ ...form, attendeeCode: e.target.value })}
+                />
+              )}
+              <Stack direction="row" spacing={2}>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={form.lunchEligible}
+                      onChange={(e) => setForm({ ...form, lunchEligible: e.target.checked })}
+                    />
+                  }
+                  label="Lunch Eligible"
+                />
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={form.dinnerEligible}
+                      onChange={(e) => setForm({ ...form, dinnerEligible: e.target.checked })}
+                    />
+                  }
+                  label="Dinner Eligible"
+                />
+              </Stack>
+              {editing && (
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={form.isActive}
+                      onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
+                    />
+                  }
+                  label="Active Attendee"
+                />
+              )}
+            </Stack>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="contained">
+              Save
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
+
+      {/* Bulk Upload Modal */}
+      <Dialog open={bulkOpen} onClose={() => setBulkOpen(false)} maxWidth="md" fullWidth>
+        <DialogTitle>Bulk Upload Attendees (CSV or Excel .xlsx)</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            <Typography variant="body2" color="text.secondary">
+              Columns supported: <code>name</code>, <code>email</code>, <code>phone</code> (or <code>mobile</code>), optional <code>attendeeId</code>, <code>lunchEligible</code>, <code>dinnerEligible</code>.
+            </Typography>
+            <FormControl fullWidth size="small">
+              <InputLabel>Target Event</InputLabel>
+              <Select
+                label="Target Event"
+                value={bulkEventId}
+                onChange={(e) => {
+                  setBulkEventId(e.target.value);
+                  setBulkPreview(null);
+                }}
+              >
+                {events.map((ev) => (
+                  <MenuItem key={ev._id} value={ev._id}>
+                    {ev.name} (Remaining slots: {Math.max(0, ev.maxAttendees - ev.registeredCount)})
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            <Button variant="outlined" component="label">
+              {bulkFile ? `Selected: ${bulkFile.name}` : 'Choose .csv or .xlsx File'}
+              <input
+                type="file"
+                hidden
+                accept=".csv,.xlsx,.xls"
+                onChange={(e) => {
+                  setBulkFile(e.target.files?.[0] || null);
+                  setBulkPreview(null);
+                }}
+              />
+            </Button>
+
+            <Button
+              variant="contained"
+              color="secondary"
+              disabled={!bulkFile || !bulkEventId || bulkLoading}
+              onClick={handleValidateBulk}
+            >
+              {bulkLoading ? 'Validating...' : 'Validate Records Before Import'}
+            </Button>
+
+            {bulkPreview && (
+              <Box>
+                <Stack direction="row" spacing={1} sx={{ mb: 1.5, flexWrap: 'wrap' }}>
+                  <Chip label={`Total: ${bulkPreview.totalRows}`} />
+                  <Chip label={`Valid: ${bulkPreview.validCount}`} color="success" />
+                  <Chip label={`Duplicates: ${bulkPreview.duplicateCount}`} color="warning" />
+                  <Chip label={`Invalid: ${bulkPreview.invalidCount}`} color="error" />
+                  <Chip label={`Event Slots Left: ${bulkPreview.remainingCapacity}`} color="info" />
+                </Stack>
+
+                {bulkPreview.exceedsCapacity && (
+                  <Alert severity="error" sx={{ mb: 1.5 }}>
+                    Valid records ({bulkPreview.validCount}) exceed remaining event capacity ({bulkPreview.remainingCapacity}).
+                  </Alert>
+                )}
+
+                {(bulkPreview.duplicateRows.length > 0 || bulkPreview.invalidRows.length > 0) && (
+                  <Box sx={{ maxHeight: 220, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 2, p: 1.5 }}>
+                    <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>
+                      Skipped Duplicate & Invalid Rows
+                    </Typography>
+                    {[...bulkPreview.duplicateRows, ...bulkPreview.invalidRows].map((r, i) => (
+                      <Typography key={i} variant="caption" display="block" color="error.main">
+                        Row {r.rowNumber}: {r.name || '(no name)'} ({r.email || '-'} / {r.phone || '-'}) — {r.reasons.join(', ')}
+                      </Typography>
+                    ))}
+                  </Box>
+                )}
+              </Box>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setBulkOpen(false)}>Close</Button>
+          <Button
+            variant="contained"
+            disabled={!bulkPreview || bulkPreview.validCount === 0 || bulkPreview.exceedsCapacity || bulkLoading}
+            onClick={handleCommitBulk}
+          >
+            Import {bulkPreview?.validCount || 0} Valid Attendees
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* QR Preview Dialog */}
+      <Dialog open={Boolean(qrPreview)} onClose={() => setQrPreview(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Attendee QR Pass</DialogTitle>
+        <DialogContent sx={{ textAlign: 'center' }}>
+          {qrPreview && (
+            <Stack alignItems="center" spacing={1.5}>
+              <Typography variant="subtitle1" fontWeight={700}>
+                {qrPreview.attendee.name} ({qrPreview.attendee.attendeeCode})
+              </Typography>
+              <img src={qrPreview.qrDataUrl} alt="Attendee QR" style={{ width: 220, height: 220 }} />
+              <Typography variant="caption" color="text.secondary">
+                Version #{qrPreview.version} • Status: {qrPreview.status.toUpperCase()}
+              </Typography>
+              <Button size="small" href={qrPreview.passUrl} target="_blank" rel="noreferrer">
+                Open Public Mobile Pass Link
+              </Button>
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setQrPreview(null)}>Close</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}

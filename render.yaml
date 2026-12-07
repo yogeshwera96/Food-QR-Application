@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: smart-food-qr-api
+    runtime: node
+    plan: starter
+    rootDir: .
+    buildCommand: npm install --workspace=shared --workspace=server
+    startCommand: npm run start --workspace=server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: QR_ENCRYPTION_KEY
+        generateValue: true
+      - key: CLIENT_URL
+        sync: false
+      - key: PUBLIC_PASS_BASE_URL
+        sync: false
+      - key: SEED_ADMIN_EMAIL
+        sync: false
+      - key: SEED_ADMIN_PASSWORD
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: 587
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: SMS_PROVIDER
+        value: mock

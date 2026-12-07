@@ -1,0 +1,11 @@
+{
+  "name": "@food-qr/shared",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./constants": "./src/constants.js",
+    "./validators": "./src/validators.js"
+  }
+}
