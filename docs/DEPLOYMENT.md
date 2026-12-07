@@ -35,7 +35,7 @@
 2. Create a database user with read/write privileges on your database (`smart_food_qr`).
 3. Configure Network Access (add Render outbound IPs or `0.0.0.0/0` with strong credentials + TLS).
 4. Copy your Atlas SRV connection string with the database name appended (`smart_food_qr`):
-   `mongodb+srv://yogeshwera1996:<db_password>@foodqr.dhbqb45.mongodb.net/smart_food_qr?retryWrites=true&w=majority`
+   `mongodb+srv://yogeshwera1996_db_user:<db_password>@clusterqr.b7x2dv5.mongodb.net/smart_food_qr?retryWrites=true&w=majority`
    *(Replace `<db_password>` only in your Render environment variables / local `.env` — never commit real passwords to Git.)*
 
 ### B. Render Web Service (Express Backend)
