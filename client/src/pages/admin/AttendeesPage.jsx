@@ -38,8 +38,11 @@ import QrCode2Icon from '@mui/icons-material/QrCode2';
 import EmailIcon from '@mui/icons-material/Email';
 import SmsIcon from '@mui/icons-material/Sms';
 import ClearIcon from '@mui/icons-material/Clear';
+import DeleteIcon from '@mui/icons-material/Delete';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { api, getErrorMessage } from '../../api/client.js';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 
 export function AttendeesPage() {
   const [events, setEvents] = useState([]);
@@ -50,6 +53,9 @@ export function AttendeesPage() {
   const [attendeesData, setAttendeesData] = useState({ items: [], pagination: { totalPages: 1 } });
   const [selectedIds, setSelectedIds] = useState([]);
   const [sendingBulk, setSendingBulk] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [warning, setWarning] = useState('');
@@ -230,7 +236,7 @@ export function AttendeesPage() {
     }
   };
 
-  const activeItemsOnPage = attendeesData.items.filter((a) => a.isActive);
+  const activeItemsOnPage = attendeesData.items;
   const allOnPageSelected =
     activeItemsOnPage.length > 0 && activeItemsOnPage.every((a) => selectedIds.includes(a._id));
   const someOnPageSelected =
@@ -288,6 +294,42 @@ export function AttendeesPage() {
       setQrPreview(res.data.data);
     } catch (err) {
       setError(getErrorMessage(err, 'Unable to load QR pass'));
+    }
+  };
+
+  const handleDeleteAttendee = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError('');
+    setNotice('');
+    try {
+      await api.delete(`/attendees/${deleteTarget._id}`);
+      setSelectedIds((prev) => prev.filter((id) => id !== deleteTarget._id));
+      setDeleteTarget(null);
+      setNotice('Attendee deleted and event capacity updated.');
+      await loadAttendees();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to delete attendee'));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (!selectedIds.length) return;
+    setDeleting(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.post('/attendees/bulk-delete', { attendeeIds: selectedIds });
+      setNotice(`Deleted ${res.data.data.deletedCount} attendee(s).`);
+      setSelectedIds([]);
+      setBulkDeleteOpen(false);
+      await loadAttendees();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to delete selected attendees'));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -415,6 +457,16 @@ export function AttendeesPage() {
                   </Button>
                   <Button
                     size="small"
+                    variant="outlined"
+                    color="error"
+                    startIcon={<DeleteIcon />}
+                    disabled={sendingBulk || deleting}
+                    onClick={() => setBulkDeleteOpen(true)}
+                  >
+                    Delete ({selectedIds.length})
+                  </Button>
+                  <Button
+                    size="small"
                     color="inherit"
                     startIcon={<ClearIcon />}
                     onClick={() => setSelectedIds([])}
@@ -466,7 +518,6 @@ export function AttendeesPage() {
                   <TableCell padding="checkbox">
                     <Checkbox
                       checked={selectedIds.includes(att._id)}
-                      disabled={!att.isActive}
                       onChange={() => toggleSelectOne(att._id)}
                       inputProps={{ 'aria-label': `Select ${att.name}` }}
                     />
@@ -520,6 +571,11 @@ export function AttendeesPage() {
                     <Tooltip title="Edit / Deactivate">
                       <IconButton size="small" onClick={() => openEdit(att)}>
                         <EditIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Delete Attendee">
+                      <IconButton size="small" color="error" onClick={() => setDeleteTarget(att)}>
+                        <DeleteIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
                   </TableCell>
@@ -743,9 +799,22 @@ export function AttendeesPage() {
               <Typography variant="caption" color="text.secondary">
                 Version #{qrPreview.version} • Status: {qrPreview.status.toUpperCase()}
               </Typography>
-              <Button size="small" href={qrPreview.passUrl} target="_blank" rel="noreferrer">
-                Open Public Mobile Pass Link
-              </Button>
+              <Stack direction="row" spacing={1}>
+                <Button size="small" href={qrPreview.passUrl} target="_blank" rel="noreferrer">
+                  Open Mobile Pass
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<ContentCopyIcon />}
+                  onClick={() => {
+                    navigator.clipboard?.writeText(qrPreview.passUrl);
+                    setNotice('Mobile pass link copied to clipboard.');
+                  }}
+                >
+                  Copy Link
+                </Button>
+              </Stack>
             </Stack>
           )}
         </DialogContent>
@@ -753,6 +822,25 @@ export function AttendeesPage() {
           <Button onClick={() => setQrPreview(null)}>Close</Button>
         </DialogActions>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Attendee"
+        message={`Delete "${deleteTarget?.name}" (${deleteTarget?.attendeeCode})? Their QR codes and meal records will be removed and event capacity freed.`}
+        loading={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteAttendee}
+      />
+
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        title="Delete Selected Attendees"
+        message={`Permanently delete ${selectedIds.length} selected attendee(s) along with their QR tokens and meal records?`}
+        confirmLabel={`Delete ${selectedIds.length} Attendee(s)`}
+        loading={deleting}
+        onCancel={() => setBulkDeleteOpen(false)}
+        onConfirm={handleBulkDelete}
+      />
     </Box>
   );
 }

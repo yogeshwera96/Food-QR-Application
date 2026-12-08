@@ -42,5 +42,6 @@ router.patch(
   validate(toggleDistributionSchema),
   eventController.toggleDistribution
 );
+router.delete('/:eventId', requireRole(ROLES.ADMIN), eventController.deleteEvent);
 
 export default router;

@@ -24,6 +24,7 @@ const bulkResendSchema = z.object({
 
 router.use(authenticate, requireRole(ROLES.ADMIN));
 router.get('/', notificationController.listNotifications);
+router.delete('/', notificationController.clearNotifications);
 router.post(
   '/bulk-resend',
   validate(bulkResendSchema),
@@ -35,5 +36,6 @@ router.post(
   notificationController.resendAttendeeNotifications
 );
 router.post('/:notificationId/retry', notificationController.retryNotification);
+router.delete('/:notificationId', notificationController.deleteNotification);
 
 export default router;

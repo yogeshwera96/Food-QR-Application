@@ -25,3 +25,8 @@ export const getPublicPass = asyncHandler(async (req, res) => {
   const data = await qrService.getPublicPassByToken(req.params.passToken);
   res.json({ success: true, data });
 });
+
+export const deleteQRToken = asyncHandler(async (req, res) => {
+  const result = await qrService.deleteQRToken(req.params.tokenId, req.user, req.ip);
+  res.json({ success: true, data: result });
+});

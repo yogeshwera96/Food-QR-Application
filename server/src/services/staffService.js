@@ -89,3 +89,27 @@ export async function updateStaff(staffId, updates, actor, ipAddress = '') {
 
   return sanitizeUser(populated);
 }
+
+export async function deleteStaff(staffId, actor, ipAddress = '') {
+  if (String(staffId) === String(actor.id)) {
+    throw new AppError('You cannot delete your own account', 400, 'CANNOT_DELETE_SELF');
+  }
+
+  const staff = await User.findOne({ _id: staffId, role: ROLES.STAFF });
+  if (!staff) {
+    throw new AppError('Staff account not found', 404, 'STAFF_NOT_FOUND');
+  }
+
+  await User.deleteOne({ _id: staff._id });
+
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.STAFF_DELETED,
+    entityType: 'User',
+    entityId: staff._id,
+    details: { name: staff.name, email: staff.email },
+    ipAddress,
+  });
+
+  return { id: staff._id.toString(), email: staff.email };
+}

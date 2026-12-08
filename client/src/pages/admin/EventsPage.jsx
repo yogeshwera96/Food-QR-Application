@@ -20,8 +20,10 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
+import DeleteIcon from '@mui/icons-material/Delete';
 import { api, getErrorMessage } from '../../api/client.js';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 
 function toLocalDateTimeInput(dateValue) {
   const d = new Date(dateValue);
@@ -56,6 +58,8 @@ export function EventsPage() {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(buildInitialForm);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadEvents = useCallback(async () => {
     try {
@@ -145,6 +149,21 @@ export function EventsPage() {
     }
   };
 
+  const handleDeleteEvent = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await api.delete(`/events/${deleteTarget._id}`);
+      setDeleteTarget(null);
+      await loadEvents();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to delete event'));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <Box>
       <PageHeader
@@ -183,6 +202,14 @@ export function EventsPage() {
                       />
                       <Button size="small" startIcon={<EditIcon />} onClick={() => openEdit(ev)}>
                         Edit
+                      </Button>
+                      <Button
+                        size="small"
+                        color="error"
+                        startIcon={<DeleteIcon />}
+                        onClick={() => setDeleteTarget(ev)}
+                      >
+                        Delete
                       </Button>
                     </Stack>
                   </Stack>
@@ -411,6 +438,15 @@ export function EventsPage() {
           </DialogActions>
         </Box>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Event"
+        message={`Delete "${deleteTarget?.name}"? All registered attendees, QR codes, redemptions, and scan logs for this event will be permanently removed.`}
+        loading={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteEvent}
+      />
     </Box>
   );
 }

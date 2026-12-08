@@ -15,3 +15,8 @@ export const updateStaff = asyncHandler(async (req, res) => {
   const staff = await staffService.updateStaff(req.params.staffId, req.body, req.user, req.ip);
   res.json({ success: true, data: { staff } });
 });
+
+export const deleteStaff = asyncHandler(async (req, res) => {
+  const result = await staffService.deleteStaff(req.params.staffId, req.user, req.ip);
+  res.json({ success: true, data: result });
+});

@@ -30,3 +30,8 @@ export const toggleDistribution = asyncHandler(async (req, res) => {
   );
   res.json({ success: true, data: { event } });
 });
+
+export const deleteEvent = asyncHandler(async (req, res) => {
+  const result = await eventService.deleteEvent(req.params.eventId, req.user, req.ip);
+  res.json({ success: true, data: result });
+});

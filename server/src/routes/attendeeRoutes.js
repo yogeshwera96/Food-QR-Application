@@ -27,8 +27,13 @@ const updateAttendeeSchema = createAttendeeSchema.partial().extend({
   isActive: z.boolean().optional(),
 });
 
+const bulkDeleteSchema = z.object({
+  attendeeIds: z.array(z.string().min(12)).min(1).max(500),
+});
+
 router.use(authenticate, requireRole(ROLES.ADMIN));
 router.get('/', attendeeController.listAttendees);
+router.post('/bulk-delete', validate(bulkDeleteSchema), attendeeController.bulkDeleteAttendees);
 router.post('/event/:eventId', validate(createAttendeeSchema), attendeeController.createAttendee);
 router.post(
   '/event/:eventId/validate-upload',
@@ -41,5 +46,6 @@ router.post(
   attendeeController.bulkImportAttendees
 );
 router.patch('/:attendeeId', validate(updateAttendeeSchema), attendeeController.updateAttendee);
+router.delete('/:attendeeId', attendeeController.deleteAttendee);
 
 export default router;

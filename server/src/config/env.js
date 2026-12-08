@@ -36,6 +36,7 @@ const envSchema = z.object({
   SMTP_FROM: z.string().default('Smart Food QR <no-reply@conference.local>'),
   BREVO_API_KEY: z.string().optional().default(''),
   BREVO_SMS_SENDER: z.string().optional().default('FoodQR'),
+  DEFAULT_PHONE_COUNTRY_CODE: z.string().optional().default(''),
   SMS_PROVIDER: z.enum(['mock', 'twilio', 'webhook', 'brevo']).default('mock'),
   TWILIO_ACCOUNT_SID: z.string().optional().default(''),
   TWILIO_AUTH_TOKEN: z.string().optional().default(''),

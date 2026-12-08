@@ -103,5 +103,35 @@ describe('Event Capacity & Attendee Management', () => {
 
     expect(importRes.status).toBe(201);
     expect(importRes.body.data.importedCount).toBe(2);
+
+    // Delete single attendee frees event capacity; bulk delete removes remaining; event delete cascades
+    const listBefore = await request(app)
+      .get('/api/v1/attendees')
+      .query({ eventId: event._id })
+      .set('Authorization', `Bearer ${token}`);
+    const allAttIds = listBefore.body.data.items.map((a) => a._id);
+    expect(allAttIds.length).toBe(3);
+
+    const delOne = await request(app)
+      .delete(`/api/v1/attendees/${allAttIds[0]}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(delOne.status).toBe(200);
+
+    const bulkDel = await request(app)
+      .post('/api/v1/attendees/bulk-delete')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ attendeeIds: allAttIds.slice(1) });
+    expect(bulkDel.status).toBe(200);
+    expect(bulkDel.body.data.deletedCount).toBe(2);
+
+    const evAfterDel = await request(app)
+      .get(`/api/v1/events/${event._id}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(evAfterDel.body.data.event.registeredCount).toBe(0);
+
+    const delEvent = await request(app)
+      .delete(`/api/v1/events/${event._id}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(delEvent.status).toBe(200);
   });
 });

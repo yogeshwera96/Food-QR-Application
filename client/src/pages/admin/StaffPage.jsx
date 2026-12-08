@@ -27,8 +27,10 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
+import DeleteIcon from '@mui/icons-material/Delete';
 import { api, getErrorMessage } from '../../api/client.js';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 
 export function StaffPage() {
   const [staffList, setStaffList] = useState([]);
@@ -43,6 +45,8 @@ export function StaffPage() {
     isActive: true,
   });
   const [error, setError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -100,6 +104,21 @@ export function StaffPage() {
       await loadData();
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to save staff account'));
+    }
+  };
+
+  const handleDeleteStaff = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await api.delete(`/staff/${deleteTarget.id}`);
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to delete staff account'));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -168,9 +187,19 @@ export function StaffPage() {
                     {member.lastLoginAt ? new Date(member.lastLoginAt).toLocaleString() : 'Never'}
                   </TableCell>
                   <TableCell align="right">
-                    <Button size="small" startIcon={<EditIcon />} onClick={() => openEdit(member)}>
-                      Edit
-                    </Button>
+                    <Stack direction="row" spacing={1} justifyContent="flex-end">
+                      <Button size="small" startIcon={<EditIcon />} onClick={() => openEdit(member)}>
+                        Edit
+                      </Button>
+                      <Button
+                        size="small"
+                        color="error"
+                        startIcon={<DeleteIcon />}
+                        onClick={() => setDeleteTarget(member)}
+                      >
+                        Delete
+                      </Button>
+                    </Stack>
                   </TableCell>
                 </TableRow>
               ))}
@@ -258,6 +287,15 @@ export function StaffPage() {
           </DialogActions>
         </Box>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Staff User"
+        message={`Permanently delete staff account "${deleteTarget?.name}" (${deleteTarget?.email})?`}
+        loading={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteStaff}
+      />
     </Box>
   );
 }

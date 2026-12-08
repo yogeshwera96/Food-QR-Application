@@ -167,11 +167,23 @@ export async function dispatchEmailNotification({ event, attendee, qrData }) {
   return info.messageId || `mail-${Date.now()}`;
 }
 
+function formatRecipientPhone(phone) {
+  const cleaned = String(phone || '').trim();
+  if (!cleaned) return '';
+  if (cleaned.startsWith('+')) return cleaned;
+  const prefix = String(env.DEFAULT_PHONE_COUNTRY_CODE || '').trim();
+  if (prefix) {
+    return `${prefix.startsWith('+') ? prefix : `+${prefix}`}${cleaned}`;
+  }
+  return cleaned;
+}
+
 export async function dispatchSmsNotification({ event, attendee, qrData }) {
   const messageBody = `${event.name} Food Pass (${attendee.attendeeCode}): Open your QR pass at ${qrData.passUrl}`;
+  const formattedPhone = formatRecipientPhone(attendee.phone);
 
   if (env.SMS_PROVIDER === 'mock') {
-    logger.info({ to: attendee.phone, attendeeId: attendee._id, url: qrData.passUrl }, 'Mock SMS dispatched');
+    logger.info({ to: formattedPhone, attendeeId: attendee._id, url: qrData.passUrl }, 'Mock SMS dispatched');
     return `mock-sms-${Date.now()}`;
   }
 
@@ -182,7 +194,7 @@ export async function dispatchSmsNotification({ event, attendee, qrData }) {
     const endpoint = `https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`;
     const auth = Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString('base64');
     const body = new URLSearchParams({
-      To: attendee.phone,
+      To: formattedPhone,
       From: env.TWILIO_FROM_NUMBER,
       Body: messageBody,
     });
@@ -213,7 +225,7 @@ export async function dispatchSmsNotification({ event, attendee, qrData }) {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        to: attendee.phone,
+        to: formattedPhone,
         message: messageBody,
         attendeeId: attendee._id,
         attendeeCode: attendee.attendeeCode,
@@ -231,9 +243,9 @@ export async function dispatchSmsNotification({ event, attendee, qrData }) {
     if (!env.BREVO_API_KEY) {
       throw new Error('BREVO_API_KEY is required for Brevo SMS');
     }
-    const formattedRecipient = attendee.phone.startsWith('+')
-      ? attendee.phone
-      : `+91${attendee.phone}`;
+    const formattedRecipient = formattedPhone.startsWith('+')
+      ? formattedPhone
+      : `+91${formattedPhone}`;
     const res = await fetch('https://api.brevo.com/v3/transactionalSMS/sms', {
       method: 'POST',
       headers: {
@@ -473,4 +485,43 @@ export async function processSingleNotification(job) {
     return dispatchEmailNotification({ event, attendee, qrData });
   }
   return dispatchSmsNotification({ event, attendee, qrData });
+}
+
+export async function deleteNotification(notificationId, actor, ipAddress = '') {
+  const doc = await Notification.findById(notificationId);
+  if (!doc) {
+    throw new AppError('Notification record not found', 404, 'NOTIFICATION_NOT_FOUND');
+  }
+  await Notification.deleteOne({ _id: doc._id });
+
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.NOTIFICATION_DELETED,
+    entityType: 'Notification',
+    entityId: doc._id,
+    eventId: doc.eventId,
+    details: { channel: doc.channel, recipient: doc.recipient },
+    ipAddress,
+  });
+
+  return { id: doc._id.toString() };
+}
+
+export async function clearNotifications({ eventId, status }, actor, ipAddress = '') {
+  const filter = {};
+  if (eventId) filter.eventId = eventId;
+  if (status) filter.status = status;
+
+  const result = await Notification.deleteMany(filter);
+
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.NOTIFICATION_DELETED,
+    entityType: 'NotificationBulk',
+    eventId: eventId || null,
+    details: { deletedCount: result.deletedCount, status: status || 'all' },
+    ipAddress,
+  });
+
+  return { deletedCount: result.deletedCount };
 }

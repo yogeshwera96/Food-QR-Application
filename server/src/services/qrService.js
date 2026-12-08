@@ -293,3 +293,24 @@ export async function getPublicPassByToken(rawPassToken) {
     },
   };
 }
+
+export async function deleteQRToken(tokenId, actor, ipAddress = '') {
+  const token = await QRCodeToken.findById(tokenId);
+  if (!token) {
+    throw new AppError('QR token not found', 404, 'QR_NOT_FOUND');
+  }
+
+  await QRCodeToken.deleteOne({ _id: token._id });
+
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.QR_DELETED,
+    entityType: 'QRCodeToken',
+    entityId: token._id,
+    eventId: token.eventId,
+    details: { attendeeId: token.attendeeId, version: token.version, previousStatus: token.status },
+    ipAddress,
+  });
+
+  return { id: token._id.toString() };
+}

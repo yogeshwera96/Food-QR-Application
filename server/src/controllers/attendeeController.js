@@ -58,3 +58,13 @@ export const updateAttendee = asyncHandler(async (req, res) => {
   );
   res.json({ success: true, data: { attendee } });
 });
+
+export const deleteAttendee = asyncHandler(async (req, res) => {
+  const result = await attendeeService.deleteAttendee(req.params.attendeeId, req.user, req.ip);
+  res.json({ success: true, data: result });
+});
+
+export const bulkDeleteAttendees = asyncHandler(async (req, res) => {
+  const result = await attendeeService.bulkDeleteAttendees(req.body.attendeeIds, req.user, req.ip);
+  res.json({ success: true, data: result });
+});

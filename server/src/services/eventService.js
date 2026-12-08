@@ -2,6 +2,10 @@ import { AUDIT_ACTIONS, ROLES } from '@food-qr/shared';
 import { Event } from '../models/Event.js';
 import { Attendee } from '../models/Attendee.js';
 import { FoodRedemption } from '../models/FoodRedemption.js';
+import { QRCodeToken } from '../models/QRCodeToken.js';
+import { Notification } from '../models/Notification.js';
+import { ScanLog } from '../models/ScanLog.js';
+import { User } from '../models/User.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { recordAudit } from './auditService.js';
 
@@ -162,4 +166,33 @@ export async function toggleDistribution(eventId, distributionEnabled, actor, ip
   });
 
   return event;
+}
+
+export async function deleteEvent(eventId, actor, ipAddress = '') {
+  const event = await Event.findById(eventId);
+  if (!event) {
+    throw new AppError('Event not found', 404, 'EVENT_NOT_FOUND');
+  }
+
+  await Promise.all([
+    QRCodeToken.deleteMany({ eventId: event._id }),
+    FoodRedemption.deleteMany({ eventId: event._id }),
+    Notification.deleteMany({ eventId: event._id }),
+    ScanLog.deleteMany({ eventId: event._id }),
+    Attendee.deleteMany({ eventId: event._id }),
+    User.updateMany({ assignedEvents: event._id }, { $pull: { assignedEvents: event._id } }),
+  ]);
+
+  await Event.deleteOne({ _id: event._id });
+
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.EVENT_DELETED,
+    entityType: 'Event',
+    entityId: event._id,
+    details: { name: event.name, venue: event.venue },
+    ipAddress,
+  });
+
+  return { id: event._id.toString(), name: event.name };
 }

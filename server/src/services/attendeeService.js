@@ -8,6 +8,10 @@ import {
 } from '@food-qr/shared';
 import { Event } from '../models/Event.js';
 import { Attendee } from '../models/Attendee.js';
+import { QRCodeToken } from '../models/QRCodeToken.js';
+import { FoodRedemption } from '../models/FoodRedemption.js';
+import { Notification } from '../models/Notification.js';
+import { ScanLog } from '../models/ScanLog.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { generateRandomToken } from '../utils/crypto.js';
 import { parseSpreadsheetBuffer } from '../utils/csvExcel.js';
@@ -431,4 +435,69 @@ export async function updateAttendee(attendeeId, updates, actor, ipAddress = '')
   });
 
   return attendee;
+}
+
+export async function deleteAttendee(attendeeId, actor, ipAddress = '') {
+  const attendee = await Attendee.findById(attendeeId);
+  if (!attendee) {
+    throw new AppError('Attendee not found', 404, 'ATTENDEE_NOT_FOUND');
+  }
+
+  await Promise.all([
+    QRCodeToken.deleteMany({ attendeeId: attendee._id }),
+    FoodRedemption.deleteMany({ attendeeId: attendee._id }),
+    Notification.deleteMany({ attendeeId: attendee._id }),
+    ScanLog.deleteMany({ attendeeId: attendee._id }),
+    Attendee.deleteOne({ _id: attendee._id }),
+    releaseEventCapacity(attendee.eventId, 1),
+  ]);
+
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.ATTENDEE_DELETED,
+    entityType: 'Attendee',
+    entityId: attendee._id,
+    eventId: attendee.eventId,
+    details: { name: attendee.name, attendeeCode: attendee.attendeeCode, email: attendee.email },
+    ipAddress,
+  });
+
+  return { id: attendee._id.toString(), name: attendee.name };
+}
+
+export async function bulkDeleteAttendees(attendeeIds = [], actor, ipAddress = '') {
+  if (!attendeeIds.length) {
+    throw new AppError('Select at least one attendee to delete', 400, 'NO_ATTENDEES_SELECTED');
+  }
+
+  const attendees = await Attendee.find({ _id: { $in: attendeeIds } }).lean();
+  if (!attendees.length) {
+    throw new AppError('No matching attendees found', 404, 'ATTENDEE_NOT_FOUND');
+  }
+
+  const ids = attendees.map((a) => a._id);
+  const countByEvent = new Map();
+  for (const att of attendees) {
+    const evId = att.eventId.toString();
+    countByEvent.set(evId, (countByEvent.get(evId) || 0) + 1);
+  }
+
+  await Promise.all([
+    QRCodeToken.deleteMany({ attendeeId: { $in: ids } }),
+    FoodRedemption.deleteMany({ attendeeId: { $in: ids } }),
+    Notification.deleteMany({ attendeeId: { $in: ids } }),
+    ScanLog.deleteMany({ attendeeId: { $in: ids } }),
+    Attendee.deleteMany({ _id: { $in: ids } }),
+    ...Array.from(countByEvent.entries()).map(([evId, count]) => releaseEventCapacity(evId, count)),
+  ]);
+
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.ATTENDEE_DELETED,
+    entityType: 'AttendeeBulk',
+    details: { deletedCount: attendees.length, attendeeIds: ids.map(String) },
+    ipAddress,
+  });
+
+  return { deletedCount: attendees.length };
 }

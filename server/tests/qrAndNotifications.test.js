@@ -97,5 +97,20 @@ describe('Cryptographic QR Lifecycle & Background Notifications', () => {
     expect(bulkAllRes.status).toBe(200);
     expect(bulkAllRes.body.data.attendeeCount).toBe(1);
     expect(bulkAllRes.body.data.queuedCount).toBe(1);
+
+    // Delete notification and QR token
+    const notifList = await request(app)
+      .get('/api/v1/notifications')
+      .set('Authorization', `Bearer ${token}`);
+    const firstNotifId = notifList.body.data.items[0]._id;
+    const delNotif = await request(app)
+      .delete(`/api/v1/notifications/${firstNotifId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(delNotif.status).toBe(200);
+
+    const delQr = await request(app)
+      .delete(`/api/v1/qr/${secondMaterial.qrToken._id}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(delQr.status).toBe(200);
   });
 });

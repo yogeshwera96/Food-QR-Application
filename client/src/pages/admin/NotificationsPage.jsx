@@ -22,8 +22,11 @@ import {
 } from '@mui/material';
 import ReplayIcon from '@mui/icons-material/Replay';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import DeleteIcon from '@mui/icons-material/Delete';
+import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
 import { api, getErrorMessage } from '../../api/client.js';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 
 export function NotificationsPage() {
   const [events, setEvents] = useState([]);
@@ -34,6 +37,9 @@ export function NotificationsPage() {
   const [data, setData] = useState({ items: [], summary: [], pagination: { totalPages: 1 } });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [clearFailedOpen, setClearFailedOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const loadNotifications = useCallback(async () => {
     try {
@@ -72,15 +78,61 @@ export function NotificationsPage() {
     }
   };
 
+  const handleDeleteNotification = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await api.delete(`/notifications/${deleteTarget._id}`);
+      setDeleteTarget(null);
+      setNotice('Notification record deleted.');
+      await loadNotifications();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to delete notification'));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleClearFailed = async () => {
+    setDeleting(true);
+    setError('');
+    try {
+      const res = await api.delete('/notifications', {
+        params: {
+          ...(eventId ? { eventId } : {}),
+          status: 'failed',
+        },
+      });
+      setClearFailedOpen(false);
+      setNotice(`Cleared ${res.data.data.deletedCount} failed notification log(s).`);
+      await loadNotifications();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to clear failed notifications'));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <Box>
       <PageHeader
         title="Notification Tracking"
         subtitle="Monitor background Email & SMS delivery queue, retries, and resend failed messages"
         actions={
-          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={loadNotifications}>
-            Refresh
-          </Button>
+          <Stack direction="row" spacing={1}>
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<DeleteSweepIcon />}
+              onClick={() => setClearFailedOpen(true)}
+            >
+              Clear Failed
+            </Button>
+            <Button variant="outlined" startIcon={<RefreshIcon />} onClick={loadNotifications}>
+              Refresh
+            </Button>
+          </Stack>
         }
       />
 
@@ -205,11 +257,21 @@ export function NotificationsPage() {
                     )}
                   </TableCell>
                   <TableCell align="right">
-                    {(n.status === 'failed' || n.status === 'sent') && (
-                      <Button size="small" startIcon={<ReplayIcon />} onClick={() => handleRetry(n._id)}>
-                        Resend
+                    <Stack direction="row" spacing={1} justifyContent="flex-end">
+                      {(n.status === 'failed' || n.status === 'sent') && (
+                        <Button size="small" startIcon={<ReplayIcon />} onClick={() => handleRetry(n._id)}>
+                          Resend
+                        </Button>
+                      )}
+                      <Button
+                        size="small"
+                        color="error"
+                        startIcon={<DeleteIcon />}
+                        onClick={() => setDeleteTarget(n)}
+                      >
+                        Delete
                       </Button>
-                    )}
+                    </Stack>
                   </TableCell>
                 </TableRow>
               ))}
@@ -231,6 +293,25 @@ export function NotificationsPage() {
           />
         </Stack>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Notification Log"
+        message={`Delete ${deleteTarget?.channel?.toUpperCase()} log for ${deleteTarget?.recipient}?`}
+        loading={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteNotification}
+      />
+
+      <ConfirmDialog
+        open={clearFailedOpen}
+        title="Clear Failed Notifications"
+        message="Delete all failed notification records matching the current event filter?"
+        confirmLabel="Clear Failed"
+        loading={deleting}
+        onCancel={() => setClearFailedOpen(false)}
+        onConfirm={handleClearFailed}
+      />
     </Box>
   );
 }

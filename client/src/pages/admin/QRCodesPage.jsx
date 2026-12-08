@@ -26,8 +26,10 @@ import {
 } from '@mui/material';
 import AutorenewIcon from '@mui/icons-material/Autorenew';
 import QrCode2Icon from '@mui/icons-material/QrCode2';
+import DeleteIcon from '@mui/icons-material/Delete';
 import { api, getErrorMessage } from '../../api/client.js';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 
 export function QRCodesPage() {
   const [events, setEvents] = useState([]);
@@ -38,6 +40,8 @@ export function QRCodesPage() {
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadTokens = useCallback(async () => {
     try {
@@ -88,6 +92,23 @@ export function QRCodesPage() {
       setPreview(res.data.data);
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to preview QR'));
+    }
+  };
+
+  const handleDeleteToken = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError('');
+    setNotice('');
+    try {
+      await api.delete(`/qr/${deleteTarget._id}`);
+      setDeleteTarget(null);
+      setNotice('QR token deleted.');
+      await loadTokens();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to delete QR token'));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -181,26 +202,36 @@ export function QRCodesPage() {
                   </TableCell>
                   <TableCell>{new Date(tok.expiresAt).toLocaleString()}</TableCell>
                   <TableCell align="right">
-                    {tok.status === 'active' && tok.attendeeId?._id && (
-                      <Stack direction="row" spacing={1} justifyContent="flex-end">
-                        <Button
-                          size="small"
-                          startIcon={<QrCode2Icon />}
-                          onClick={() => handlePreview(tok.attendeeId._id)}
-                        >
-                          View
-                        </Button>
-                        <Button
-                          size="small"
-                          color="warning"
-                          variant="outlined"
-                          startIcon={<AutorenewIcon />}
-                          onClick={() => handleRegenerate(tok.attendeeId._id)}
-                        >
-                          Revoke & Regenerate
-                        </Button>
-                      </Stack>
-                    )}
+                    <Stack direction="row" spacing={1} justifyContent="flex-end">
+                      {tok.status === 'active' && tok.attendeeId?._id && (
+                        <>
+                          <Button
+                            size="small"
+                            startIcon={<QrCode2Icon />}
+                            onClick={() => handlePreview(tok.attendeeId._id)}
+                          >
+                            View
+                          </Button>
+                          <Button
+                            size="small"
+                            color="warning"
+                            variant="outlined"
+                            startIcon={<AutorenewIcon />}
+                            onClick={() => handleRegenerate(tok.attendeeId._id)}
+                          >
+                            Revoke & Regenerate
+                          </Button>
+                        </>
+                      )}
+                      <Button
+                        size="small"
+                        color="error"
+                        startIcon={<DeleteIcon />}
+                        onClick={() => setDeleteTarget(tok)}
+                      >
+                        Delete
+                      </Button>
+                    </Stack>
                   </TableCell>
                 </TableRow>
               ))}
@@ -235,6 +266,15 @@ export function QRCodesPage() {
           <Button onClick={() => setPreview(null)}>Close</Button>
         </DialogActions>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete QR Token"
+        message={`Delete QR token v${deleteTarget?.version} for ${deleteTarget?.attendeeId?.name || 'attendee'}?`}
+        loading={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteToken}
+      />
     </Box>
   );
 }

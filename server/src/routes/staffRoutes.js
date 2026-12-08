@@ -25,5 +25,6 @@ router.use(authenticate, requireRole(ROLES.ADMIN));
 router.get('/', staffController.listStaff);
 router.post('/', validate(createStaffSchema), staffController.createStaff);
 router.patch('/:staffId', validate(updateStaffSchema), staffController.updateStaff);
+router.delete('/:staffId', staffController.deleteStaff);
 
 export default router;

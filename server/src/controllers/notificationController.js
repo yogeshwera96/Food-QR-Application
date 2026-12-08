@@ -84,3 +84,21 @@ export const retryNotification = asyncHandler(async (req, res) => {
   triggerQueueDrain();
   res.json({ success: true, data: { notification } });
 });
+
+export const deleteNotification = asyncHandler(async (req, res) => {
+  const result = await notificationService.deleteNotification(
+    req.params.notificationId,
+    req.user,
+    req.ip
+  );
+  res.json({ success: true, data: result });
+});
+
+export const clearNotifications = asyncHandler(async (req, res) => {
+  const result = await notificationService.clearNotifications(
+    { eventId: req.query.eventId, status: req.query.status },
+    req.user,
+    req.ip
+  );
+  res.json({ success: true, data: result });
+});

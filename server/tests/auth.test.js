@@ -69,5 +69,12 @@ describe('Authentication, Health Check, and RBAC', () => {
     expect(attCreate.status).toBe(403);
     expect(reportRes.status).toBe(403);
     expect(qrList.status).toBe(403);
+
+    // Admin can delete staff account
+    const staffId = staffRes.body.data.staff.id;
+    const delStaffRes = await request(app)
+      .delete(`/api/v1/staff/${staffId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delStaffRes.status).toBe(200);
   });
 });
