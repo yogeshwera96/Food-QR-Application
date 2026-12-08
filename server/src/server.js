@@ -35,6 +35,7 @@ async function startServer() {
   const shutdown = async (signal) => {
     logger.info({ signal }, 'Graceful shutdown initiated');
     stopNotificationWorker();
+    server.closeAllConnections?.();
     server.close(async () => {
       await disconnectDB();
       process.exit(0);

@@ -6,7 +6,7 @@ import { env } from './config/env.js';
 import { logger } from './config/logger.js';
 import { apiRateLimiter, publicPassRateLimiter } from './middleware/rateLimiter.js';
 import { sanitizeBody } from './middleware/validate.js';
-import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { AppError, errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { getHealth } from './controllers/healthController.js';
 import { getPublicPass } from './controllers/qrController.js';
 
@@ -28,10 +28,12 @@ export function createApp() {
   app.use(
     cors({
       origin(origin, callback) {
-        if (!origin || env.allowedOrigins.includes(origin) || env.isTest) {
+        const isLocalDevOrigin =
+          env.isDev && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin || '');
+        if (!origin || env.allowedOrigins.includes(origin) || isLocalDevOrigin || env.isTest) {
           return callback(null, true);
         }
-        return callback(new Error('CORS origin not allowed'));
+        return callback(new AppError('CORS origin not allowed', 403, 'CORS_NOT_ALLOWED'));
       },
       credentials: true,
     })
