@@ -5,6 +5,7 @@
   "private": true,
   "scripts": {
     "dev": "node --watch-path=src src/server.js",
+    "build": "echo Server ready",
     "start": "node src/server.js",
     "vercel-build": "node -e \"const fs=require('fs'),p=require('path');const src=p.resolve('../shared'),dst=p.resolve('node_modules/@food-qr/shared');if(fs.existsSync(src)){fs.rmSync(dst,{recursive:true,force:true});fs.cpSync(src,dst,{recursive:true});}\"",
     "seed": "node src/scripts/seedAdmin.js",
