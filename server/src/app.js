@@ -1,6 +1,7 @@
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
+import mongoose from 'mongoose';
 import pinoHttp from 'pino-http';
 import { env } from './config/env.js';
 import { logger } from './config/logger.js';
@@ -51,6 +52,19 @@ export function createApp() {
   app.get('/api/health', getHealth);
 
   app.use('/api', apiRateLimiter);
+
+  // Fail fast with clear 503 if DB is disconnected instead of buffering/timing out
+  app.use('/api/v1', (req, res, next) => {
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({
+        success: false,
+        code: 'DATABASE_UNAVAILABLE',
+        message:
+          'Database is not connected. Verify MongoDB Atlas IP Access List and MONGODB_URI.',
+      });
+    }
+    return next();
+  });
 
   // Read-only public pass viewer (never creates/generates new tokens)
   app.get('/api/v1/pass/:passToken', publicPassRateLimiter, getPublicPass);

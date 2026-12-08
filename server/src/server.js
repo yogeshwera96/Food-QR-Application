@@ -21,16 +21,27 @@ async function ensureBootstrapAdmin() {
   }
 }
 
-async function startServer() {
-  await connectDB();
-  await ensureBootstrapAdmin();
+async function initDatabaseWithRetry() {
+  try {
+    await connectDB();
+    await ensureBootstrapAdmin();
+    startNotificationWorker();
+  } catch (err) {
+    logger.error(
+      { err: err.message },
+      'MongoDB connection failed (check Atlas IP Access List / MONGODB_URI). Retrying in 15s...'
+    );
+    setTimeout(initDatabaseWithRetry, 15000).unref();
+  }
+}
 
+async function startServer() {
   const app = createApp();
   const server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, 'Smart Food QR API server listening');
   });
 
-  startNotificationWorker();
+  await initDatabaseWithRetry();
 
   const shutdown = async (signal) => {
     logger.info({ signal }, 'Graceful shutdown initiated');
