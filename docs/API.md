@@ -53,6 +53,7 @@ All authenticated routes require `Authorization: Bearer <jwt_token>`.
 
 ## Notifications (`/api/v1/notifications`) *(Admin only)*
 - `GET /notifications?eventId=&channel=&status=&page=&limit=`
+- `POST /notifications/bulk-resend` — Body: `{ attendeeIds?: string[], eventId?: string, sendToAll?: boolean, channels?: ['email', 'sms'] }`
 - `POST /notifications/attendee/:attendeeId/resend` — Body: `{ channels?: ['email', 'sms'] }`
 - `POST /notifications/:notificationId/retry` — Retry a failed/sent notification job.
 

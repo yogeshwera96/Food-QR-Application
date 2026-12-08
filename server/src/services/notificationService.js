@@ -227,6 +227,34 @@ export async function dispatchSmsNotification({ event, attendee, qrData }) {
     return `webhook-${Date.now()}`;
   }
 
+  if (env.SMS_PROVIDER === 'brevo') {
+    if (!env.BREVO_API_KEY) {
+      throw new Error('BREVO_API_KEY is required for Brevo SMS');
+    }
+    const formattedRecipient = attendee.phone.startsWith('+')
+      ? attendee.phone
+      : `+91${attendee.phone}`;
+    const res = await fetch('https://api.brevo.com/v3/transactionalSMS/sms', {
+      method: 'POST',
+      headers: {
+        'api-key': env.BREVO_API_KEY,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: env.BREVO_SMS_SENDER || 'FoodQR',
+        recipient: formattedRecipient,
+        content: messageBody,
+        type: 'transactional',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.message || `Brevo SMS HTTP ${res.status}`);
+    }
+    return data.messageId || data.reference || `brevo-sms-${Date.now()}`;
+  }
+
   throw new Error(`Unsupported SMS provider: ${env.SMS_PROVIDER}`);
 }
 
@@ -284,6 +312,75 @@ export async function resendAttendeeNotifications(attendeeId, channels, actor, i
   });
 
   return created;
+}
+
+export async function bulkResendNotifications(
+  { attendeeIds = [], eventId = '', sendToAll = false, channels },
+  actor,
+  ipAddress = ''
+) {
+  const targetChannels = channels?.length
+    ? channels
+    : [NOTIFICATION_CHANNELS.EMAIL, NOTIFICATION_CHANNELS.SMS];
+
+  const filter = { isActive: true };
+  if (sendToAll) {
+    if (eventId) filter.eventId = eventId;
+  } else {
+    if (!attendeeIds.length) {
+      throw new AppError('Select at least one attendee', 400, 'NO_ATTENDEES_SELECTED');
+    }
+    filter._id = { $in: attendeeIds };
+  }
+
+  const attendees = await Attendee.find(filter).lean();
+  if (!attendees.length) {
+    throw new AppError('No active attendees found for selection', 404, 'ATTENDEE_NOT_FOUND');
+  }
+
+  let queuedCount = 0;
+  const skipped = [];
+
+  for (const attendee of attendees) {
+    try {
+      const qrData = await getActiveQRMaterialForAttendee(attendee._id);
+      const created = await enqueueAttendeeNotifications({
+        eventId: attendee.eventId,
+        attendee,
+        qrTokenId: qrData.qrToken._id,
+        channels: targetChannels,
+      });
+      queuedCount += created.length;
+    } catch (err) {
+      skipped.push({
+        attendeeId: attendee._id,
+        name: attendee.name,
+        reason: err.message,
+      });
+    }
+  }
+
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.NOTIFICATION_RESENT,
+    entityType: 'AttendeeBulk',
+    eventId: eventId || null,
+    details: {
+      attendeeCount: attendees.length,
+      queuedCount,
+      channels: targetChannels,
+      sendToAll,
+    },
+    ipAddress,
+  });
+
+  return {
+    attendeeCount: attendees.length,
+    queuedCount,
+    skipped,
+    smsProvider: env.SMS_PROVIDER,
+    emailProvider: env.BREVO_API_KEY ? 'brevo' : env.SMTP_HOST ? 'smtp' : 'local_json',
+  };
 }
 
 export async function retryNotificationById(notificationId, actor, ipAddress = '') {

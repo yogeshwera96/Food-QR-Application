@@ -13,8 +13,22 @@ const resendSchema = z.object({
     .optional(),
 });
 
+const bulkResendSchema = z.object({
+  attendeeIds: z.array(z.string().min(12)).max(500).optional().default([]),
+  eventId: z.string().optional().default(''),
+  sendToAll: z.boolean().optional().default(false),
+  channels: z
+    .array(z.enum([NOTIFICATION_CHANNELS.EMAIL, NOTIFICATION_CHANNELS.SMS]))
+    .optional(),
+});
+
 router.use(authenticate, requireRole(ROLES.ADMIN));
 router.get('/', notificationController.listNotifications);
+router.post(
+  '/bulk-resend',
+  validate(bulkResendSchema),
+  notificationController.bulkResendNotifications
+);
 router.post(
   '/attendee/:attendeeId/resend',
   validate(resendSchema),

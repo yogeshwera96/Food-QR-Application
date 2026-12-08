@@ -35,6 +35,9 @@ import UploadFileIcon from '@mui/icons-material/UploadFile';
 import EditIcon from '@mui/icons-material/Edit';
 import SendIcon from '@mui/icons-material/Send';
 import QrCode2Icon from '@mui/icons-material/QrCode2';
+import EmailIcon from '@mui/icons-material/Email';
+import SmsIcon from '@mui/icons-material/Sms';
+import ClearIcon from '@mui/icons-material/Clear';
 import { api, getErrorMessage } from '../../api/client.js';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 
@@ -45,8 +48,11 @@ export function AttendeesPage() {
   const [mealStatus, setMealStatus] = useState('all');
   const [page, setPage] = useState(1);
   const [attendeesData, setAttendeesData] = useState({ items: [], pagination: { totalPages: 1 } });
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [sendingBulk, setSendingBulk] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [warning, setWarning] = useState('');
 
   // Add / Edit attendee dialog
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -205,11 +211,74 @@ export function AttendeesPage() {
   };
 
   const handleResend = async (attendeeId) => {
+    setError('');
+    setNotice('');
+    setWarning('');
     try {
-      await api.post(`/notifications/attendee/${attendeeId}/resend`, {});
-      setNotice('Email and SMS invitations re-queued for delivery.');
+      const res = await api.post(`/notifications/attendee/${attendeeId}/resend`, {});
+      const d = res.data.data;
+      if (d.errors?.length) {
+        setError(`Delivery error: ${d.errors.join(' | ')}`);
+      } else {
+        setNotice(`Queued ${d.queuedCount} notification(s) (sent immediately: ${d.sentCount}).`);
+      }
+      if (d.smsProvider === 'mock') {
+        setWarning('SMS_PROVIDER is set to "mock" on the server, so SMS messages are only logged in server console (configure twilio, brevo, or webhook in server/.env for real mobile SMS).');
+      }
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to resend invitations'));
+    }
+  };
+
+  const activeItemsOnPage = attendeesData.items.filter((a) => a.isActive);
+  const allOnPageSelected =
+    activeItemsOnPage.length > 0 && activeItemsOnPage.every((a) => selectedIds.includes(a._id));
+  const someOnPageSelected =
+    activeItemsOnPage.some((a) => selectedIds.includes(a._id)) && !allOnPageSelected;
+
+  const toggleSelectAllOnPage = (checked) => {
+    const pageIds = activeItemsOnPage.map((a) => a._id);
+    if (checked) {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+    } else {
+      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+    }
+  };
+
+  const toggleSelectOne = (id) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleBulkSendQR = async ({ channels, sendToAll = false }) => {
+    setSendingBulk(true);
+    setError('');
+    setNotice('');
+    setWarning('');
+    try {
+      const res = await api.post('/notifications/bulk-resend', {
+        attendeeIds: sendToAll ? [] : selectedIds,
+        eventId: selectedEventId || '',
+        sendToAll,
+        channels,
+      });
+      const d = res.data.data;
+      if (d.errors?.length) {
+        setError(`Sent ${d.sentCount}, failed ${d.failedCount}: ${d.errors.join(' | ')}`);
+      } else {
+        setNotice(
+          `QR notifications processed for ${d.attendeeCount} attendee(s): ${d.queuedCount} queued${d.sentCount ? `, ${d.sentCount} sent immediately` : ''}.`
+        );
+      }
+      if (channels.includes('sms') && d.smsProvider === 'mock') {
+        setWarning('SMS_PROVIDER is set to "mock" on the server, so real mobile SMS messages are not sent until you configure twilio, brevo, or webhook in server/.env.');
+      }
+      if (!sendToAll) setSelectedIds([]);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to send bulk QR notifications'));
+    } finally {
+      setSendingBulk(false);
     }
   };
 
@@ -240,6 +309,7 @@ export function AttendeesPage() {
       />
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {warning && <Alert severity="warning" sx={{ mb: 2 }}>{warning}</Alert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
 
       <Card sx={{ mb: 2.5 }}>
@@ -300,11 +370,87 @@ export function AttendeesPage() {
         </CardContent>
       </Card>
 
+      <Card sx={{ mb: 2 }}>
+        <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
+          <Stack
+            direction={{ xs: 'column', md: 'row' }}
+            justifyContent="space-between"
+            alignItems={{ xs: 'flex-start', md: 'center' }}
+            spacing={1.5}
+          >
+            <Typography variant="body2" fontWeight={600}>
+              {selectedIds.length > 0
+                ? `${selectedIds.length} attendee(s) selected`
+                : 'Select attendees below or send to all active attendees'}
+            </Typography>
+            <Stack direction="row" spacing={1} flexWrap="wrap">
+              {selectedIds.length > 0 ? (
+                <>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={<SendIcon />}
+                    disabled={sendingBulk}
+                    onClick={() => handleBulkSendQR({ channels: ['email', 'sms'] })}
+                  >
+                    Send Email & SMS ({selectedIds.length})
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<EmailIcon />}
+                    disabled={sendingBulk}
+                    onClick={() => handleBulkSendQR({ channels: ['email'] })}
+                  >
+                    Email Only
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<SmsIcon />}
+                    disabled={sendingBulk}
+                    onClick={() => handleBulkSendQR({ channels: ['sms'] })}
+                  >
+                    SMS Only
+                  </Button>
+                  <Button
+                    size="small"
+                    color="inherit"
+                    startIcon={<ClearIcon />}
+                    onClick={() => setSelectedIds([])}
+                  >
+                    Clear
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<SendIcon />}
+                  disabled={sendingBulk || attendeesData.items.length === 0}
+                  onClick={() => handleBulkSendQR({ channels: ['email', 'sms'], sendToAll: true })}
+                >
+                  Send QR to All Active{selectedEventId ? ' (Selected Event)' : ''}
+                </Button>
+              )}
+            </Stack>
+          </Stack>
+        </CardContent>
+      </Card>
+
       <Card>
         <Box sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
+                <TableCell padding="checkbox">
+                  <Checkbox
+                    checked={allOnPageSelected}
+                    indeterminate={someOnPageSelected}
+                    onChange={(e) => toggleSelectAllOnPage(e.target.checked)}
+                    inputProps={{ 'aria-label': 'Select all attendees on page' }}
+                  />
+                </TableCell>
                 <TableCell>ID</TableCell>
                 <TableCell>Attendee</TableCell>
                 <TableCell>Event</TableCell>
@@ -316,7 +462,15 @@ export function AttendeesPage() {
             </TableHead>
             <TableBody>
               {attendeesData.items.map((att) => (
-                <TableRow key={att._id} hover>
+                <TableRow key={att._id} hover selected={selectedIds.includes(att._id)}>
+                  <TableCell padding="checkbox">
+                    <Checkbox
+                      checked={selectedIds.includes(att._id)}
+                      disabled={!att.isActive}
+                      onChange={() => toggleSelectOne(att._id)}
+                      inputProps={{ 'aria-label': `Select ${att.name}` }}
+                    />
+                  </TableCell>
                   <TableCell sx={{ fontWeight: 700 }}>{att.attendeeCode}</TableCell>
                   <TableCell>
                     <Typography variant="body2" fontWeight={600}>
@@ -373,7 +527,7 @@ export function AttendeesPage() {
               ))}
               {attendeesData.items.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
+                  <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
                     No attendees found.
                   </TableCell>
                 </TableRow>

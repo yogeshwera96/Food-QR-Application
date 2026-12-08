@@ -73,5 +73,29 @@ describe('Cryptographic QR Lifecycle & Background Notifications', () => {
       });
     expect(newScanRes.status).toBe(200);
     expect(newScanRes.body.headline).toBe('SUCCESS');
+
+    // Bulk resend for selected attendees and all active attendees
+    const bulkRes = await request(app)
+      .post('/api/v1/notifications/bulk-resend')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        attendeeIds: [attendee._id],
+        channels: ['email', 'sms'],
+      });
+    expect(bulkRes.status).toBe(200);
+    expect(bulkRes.body.data.attendeeCount).toBe(1);
+    expect(bulkRes.body.data.queuedCount).toBe(2);
+
+    const bulkAllRes = await request(app)
+      .post('/api/v1/notifications/bulk-resend')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        eventId: event._id,
+        sendToAll: true,
+        channels: ['email'],
+      });
+    expect(bulkAllRes.status).toBe(200);
+    expect(bulkAllRes.body.data.attendeeCount).toBe(1);
+    expect(bulkAllRes.body.data.queuedCount).toBe(1);
   });
 });
