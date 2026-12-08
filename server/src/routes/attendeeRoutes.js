@@ -21,6 +21,7 @@ const createAttendeeSchema = z.object({
   photoUrl: z.string().max(500).optional().default(''),
   lunchEligible: z.boolean().optional().default(true),
   dinnerEligible: z.boolean().optional().default(true),
+  whatsappOptIn: z.boolean().optional().default(false),
 });
 
 const updateAttendeeSchema = createAttendeeSchema.partial().extend({

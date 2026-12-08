@@ -20,6 +20,7 @@ import scanRoutes from './routes/scanRoutes.js';
 import reportRoutes from './routes/reportRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
+import whatsappWebhookRoutes from './routes/whatsappWebhookRoutes.js';
 
 export function createApp() {
   const app = express();
@@ -44,7 +45,14 @@ export function createApp() {
     app.use(pinoHttp({ logger }));
   }
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        req.rawBody = buf;
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   app.use(sanitizeBody);
 
@@ -54,7 +62,10 @@ export function createApp() {
   app.use('/api', apiRateLimiter);
 
   // Fail fast with clear 503 if DB is disconnected instead of buffering/timing out
-  app.use('/api/v1', (req, res, next) => {
+  const requireDbReady = (req, res, next) => {
+    if (req.method === 'GET' && req.path.startsWith('/webhooks/whatsapp')) {
+      return next();
+    }
     if (mongoose.connection.readyState !== 1) {
       return res.status(503).json({
         success: false,
@@ -64,7 +75,13 @@ export function createApp() {
       });
     }
     return next();
-  });
+  };
+
+  app.use('/api/webhooks/whatsapp', requireDbReady, whatsappWebhookRoutes);
+  app.use('/api/v1', requireDbReady);
+
+  // Meta WhatsApp Webhook under /api/v1/webhooks/whatsapp
+  app.use('/api/v1/webhooks/whatsapp', whatsappWebhookRoutes);
 
   // Read-only public pass viewer (never creates/generates new tokens)
   app.get('/api/v1/pass/:passToken', publicPassRateLimiter, getPublicPass);

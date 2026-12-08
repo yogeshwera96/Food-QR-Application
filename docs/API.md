@@ -56,13 +56,18 @@ All authenticated routes require `Authorization: Bearer <jwt_token>`.
   - `reportType`: `all_attendees | lunch_distributed | dinner_distributed | both_meals | only_lunch | only_dinner | no_food | duplicate_scans | invalid_scans | staff_wise | time_wise`
 - `GET /reports/export?format=csv|xlsx|pdf&...` — Downloads report in CSV, Excel, or PDF format.
 
-## Notifications (`/api/v1/notifications`) *(Admin only)*
-- `GET /notifications?eventId=&channel=&status=&page=&limit=`
-- `POST /notifications/bulk-resend` — Body: `{ attendeeIds?: string[], eventId?: string, sendToAll?: boolean, channels?: ['email', 'sms'] }`
-- `POST /notifications/attendee/:attendeeId/resend` — Body: `{ channels?: ['email', 'sms'] }`
-- `POST /notifications/:notificationId/retry` — Retry a failed/sent notification job.
-- `DELETE /notifications/:notificationId` — Delete a notification log record.
-- `DELETE /notifications?eventId=&status=` — Bulk clear notification logs (e.g., `status=failed`).
+## Notifications & WhatsApp (`/api/v1/notifications` & `/api/v1/webhooks/whatsapp`)
+- `GET /notifications?eventId=&channel=&status=&page=&limit=` *(Admin)* — Returns paginated notification history, summary aggregates, and WhatsApp status breakdown (`total`, `pending`, `sent`, `delivered`, `read`, `failed`).
+- `GET /notifications/whatsapp/config?checkTemplates=true` *(Admin)* — Returns non-secret Meta WhatsApp Cloud API readiness and optional live WABA template approval status.
+- `POST /notifications/whatsapp/test` *(Admin, rate-limited)* — Body: `{ to, templateName?, languageCode?, bodyParams? }`. Sends a test template message (defaults to `hello_world` / `en_US`).
+- `POST /notifications/whatsapp/resend-failed` *(Admin, rate-limited)* — Body: `{ eventId? }`. Re-queues failed WhatsApp notifications.
+- `POST /notifications/bulk-resend` *(Admin, rate-limited)* — Body: `{ attendeeIds?: string[], eventId?: string, sendToAll?: boolean, channels?: ['email', 'sms', 'whatsapp'], preventDuplicates?: boolean }`
+- `POST /notifications/attendee/:attendeeId/resend` *(Admin)* — Body: `{ channels?: ['email', 'sms', 'whatsapp'], preventDuplicates?: boolean }`
+- `POST /notifications/:notificationId/retry` *(Admin)* — Retry a failed/sent notification job.
+- `DELETE /notifications/:notificationId` *(Admin)* — Delete a notification log record.
+- `DELETE /notifications?eventId=&status=` *(Admin)* — Bulk clear notification logs (e.g., `status=failed`).
+- `GET /webhooks/whatsapp` *(Public Meta verification)* — Verifies `hub.verify_token` and echoes `hub.challenge`.
+- `POST /webhooks/whatsapp` *(Public Meta signed webhook)* — Verifies `X-Hub-Signature-256` with `WHATSAPP_APP_SECRET`, deduplicates events, and updates `sent`, `delivered`, `read`, and `failed` timestamps.
 
 ## Audit Logs (`/api/v1/audit-logs`) *(Admin only)*
 - `GET /audit-logs?eventId=&action=&page=&limit=`

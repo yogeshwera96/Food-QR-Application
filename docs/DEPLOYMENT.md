@@ -53,15 +53,41 @@
    - `PUBLIC_PASS_BASE_URL=https://your-vercel-app.vercel.app/pass`
    - `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` (for initial bootstrap if no admin exists)
    - `BREVO_API_KEY` (recommended HTTPS transactional email via Brevo) or `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` (must be a verified sender in Brevo/SMTP)
-   - `SMS_PROVIDER=twilio` (or `webhook` / `mock`) and provider keys.
+   - `SMS_PROVIDER=mock` (or `twilio` / `webhook` / `brevo`) and provider keys.
+   - **Meta WhatsApp Cloud API variables**:
+     - `WHATSAPP_PROVIDER=meta`
+     - `WHATSAPP_ACCESS_TOKEN=<permanent Meta System User token>`
+     - `WHATSAPP_PHONE_NUMBER_ID=<Meta Phone Number ID>`
+     - `WHATSAPP_BUSINESS_ACCOUNT_ID=<Meta WABA ID>`
+     - `WHATSAPP_API_VERSION=v22.0`
+     - `WHATSAPP_WEBHOOK_VERIFY_TOKEN=<your random secret string>`
+     - `WHATSAPP_APP_SECRET=<Meta App Secret>`
+     - `WHATSAPP_TEMPLATE_NAME=<approved utility template name>`
+     - `WHATSAPP_TEMPLATE_LANGUAGE=en`
+     - `WHATSAPP_TEMPLATE_URL_PARAM_MODE=token`
 4. Verify `https://<your-render-service>.onrender.com/api/health` returns `{ "status": "ok", "database": "connected" }`.
+5. In **Meta Developer Dashboard → WhatsApp → Configuration → Webhook**:
+   - **Callback URL**: `https://<your-render-service>.onrender.com/api/v1/webhooks/whatsapp`
+   - **Verify Token**: match `WHATSAPP_WEBHOOK_VERIFY_TOKEN`
+   - Click **Verify and Save**, then subscribe to the **`messages`** webhook field.
 
 ### C. Vercel (React Frontend)
-1. Import the GitHub repository in Vercel.
-2. Either deploy from repo root (using root `vercel.json`) or set **Root Directory** to `client` (using `client/vercel.json` for SPA rewrites).
+1. Import the GitHub repository in Vercel and set **Root Directory** to `client` (uses [client/vercel.json](file:///c:/Users/Dell/Documents/Food%20QR%20Application/client/vercel.json)).
+2. Build & Output settings:
+   - **Install Command**: `npm install`
+   - **Build Command**: `npm run build`
+   - **Output Directory**: `dist`
 3. Add environment variable in Vercel:
-   - `VITE_API_BASE_URL=https://<your-render-service>.onrender.com/api/v1`
-4. Deploy and update `CLIENT_URL` on Render if your Vercel URL changed.
+   - `VITE_API_BASE_URL=https://<your-backend-domain>/api/v1`
+4. Deploy and update `CLIENT_URL` on your backend if your Vercel URL changed.
+
+### D. Vercel Functions (Optional Alternative to Render for Express Backend)
+1. Create a second Vercel project from the same GitHub repository with **Root Directory** set to `server` (uses [server/vercel.json](file:///c:/Users/Dell/Documents/Food%20QR%20Application/server/vercel.json) and [server/api/index.js](file:///c:/Users/Dell/Documents/Food%20QR%20Application/server/api/index.js)).
+2. Build & Output settings:
+   - **Install Command**: `npm install`
+   - **Build Command**: *(leave empty / default)*
+   - **Output Directory**: *(leave empty / default)*
+3. Add all backend environment variables from `server/.env.example` in Vercel Project Settings.
 
 ---
 

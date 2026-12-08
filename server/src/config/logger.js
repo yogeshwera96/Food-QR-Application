@@ -6,11 +6,16 @@ export const logger = pino({
   redact: {
     paths: [
       'req.headers.authorization',
+      'req.headers["x-hub-signature-256"]',
       'req.body.password',
       'req.body.currentPassword',
       'req.body.newPassword',
       'passwordHash',
       'encryptedToken',
+      'encryptedPassToken',
+      'WHATSAPP_ACCESS_TOKEN',
+      'WHATSAPP_APP_SECRET',
+      'accessToken',
     ],
     remove: true,
   },

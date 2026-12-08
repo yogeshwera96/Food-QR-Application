@@ -18,6 +18,9 @@ function sanitizeValue(value) {
 }
 
 export function sanitizeBody(req, _res, next) {
+  if (req.path.includes('/webhooks/whatsapp')) {
+    return next();
+  }
   if (req.body && typeof req.body === 'object') {
     req.body = sanitizeValue(req.body);
   }

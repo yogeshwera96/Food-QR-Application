@@ -45,6 +45,15 @@ const attendeeSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    whatsappOptIn: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    whatsappOptInAt: {
+      type: Date,
+      default: null,
+    },
     lunchCollectedAt: {
       type: Date,
       default: null,

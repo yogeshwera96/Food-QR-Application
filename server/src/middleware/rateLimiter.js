@@ -48,3 +48,15 @@ export const publicPassRateLimiter = rateLimit({
     message: 'Too many requests for QR pass.',
   },
 });
+
+export const notificationDispatchRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: env.isTest ? 1000 : 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    code: 'NOTIFICATION_RATE_LIMIT',
+    message: 'Too many bulk or WhatsApp send requests. Please wait a minute before retrying.',
+  },
+});

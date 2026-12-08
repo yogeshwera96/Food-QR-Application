@@ -1,4 +1,4 @@
-import { NOTIFICATION_STATUS } from '@food-qr/shared';
+import { NOTIFICATION_CHANNELS, NOTIFICATION_STATUS } from '@food-qr/shared';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { Notification } from '../models/Notification.js';
@@ -6,6 +6,10 @@ import { processSingleNotification } from './notificationService.js';
 
 let timer = null;
 let isDraining = false;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 async function claimNextJob() {
   const now = new Date();
@@ -49,23 +53,41 @@ export async function drainNotificationQueue(maxBatch = 25) {
       if (!job) break;
 
       processed += 1;
+      if (
+        job.channel === NOTIFICATION_CHANNELS.WHATSAPP &&
+        !env.isTest &&
+        processed > 1 &&
+        env.WHATSAPP_BULK_DELAY_MS > 0
+      ) {
+        await sleep(env.WHATSAPP_BULK_DELAY_MS);
+      }
+
       try {
-        const providerMessageId = await processSingleNotification(job);
+        const result = await processSingleNotification(job);
+        const providerMessageId =
+          typeof result === 'string' ? result : result?.providerMessageId || '';
+        const updateSet = {
+          status: NOTIFICATION_STATUS.SENT,
+          providerMessageId: String(providerMessageId),
+          sentAt: new Date(),
+          lockedAt: null,
+          lastError: '',
+          errorMessage: '',
+        };
+        if (result && typeof result === 'object') {
+          if (result.recipientNumber) updateSet.recipientNumber = result.recipientNumber;
+          if (result.templateName) updateSet.templateName = result.templateName;
+          if (result.templateLanguage) updateSet.templateLanguage = result.templateLanguage;
+        }
+
         await Notification.updateOne(
           { _id: job._id },
-          {
-            $set: {
-              status: NOTIFICATION_STATUS.SENT,
-              providerMessageId: String(providerMessageId || ''),
-              sentAt: new Date(),
-              lockedAt: null,
-              lastError: '',
-            },
-          }
+          { $set: updateSet }
         );
       } catch (err) {
-        const shouldRetry = job.attempts < job.maxAttempts;
+        const shouldRetry = !err.isPermanent && job.attempts < job.maxAttempts;
         const backoffMs = Math.min(5 * 60 * 1000, Math.pow(2, job.attempts) * 5000);
+        const errorText = err.message || 'Delivery failed';
         await Notification.updateOne(
           { _id: job._id },
           {
@@ -73,12 +95,19 @@ export async function drainNotificationQueue(maxBatch = 25) {
               status: shouldRetry ? NOTIFICATION_STATUS.PENDING : NOTIFICATION_STATUS.FAILED,
               nextRetryAt: shouldRetry ? new Date(Date.now() + backoffMs) : job.nextRetryAt,
               lockedAt: null,
-              lastError: err.message || 'Delivery failed',
+              lastError: errorText,
+              errorMessage: errorText,
             },
           }
         );
         logger.warn(
-          { notificationId: job._id, channel: job.channel, attempt: job.attempts, err: err.message },
+          {
+            notificationId: job._id,
+            channel: job.channel,
+            attempt: job.attempts,
+            isPermanent: Boolean(err.isPermanent),
+            err: errorText,
+          },
           'Notification delivery attempt failed'
         );
       }

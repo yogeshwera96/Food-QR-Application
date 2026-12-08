@@ -30,12 +30,15 @@ export const SCAN_RESULTS = Object.freeze({
 export const NOTIFICATION_CHANNELS = Object.freeze({
   EMAIL: 'email',
   SMS: 'sms',
+  WHATSAPP: 'whatsapp',
 });
 
 export const NOTIFICATION_STATUS = Object.freeze({
   PENDING: 'pending',
   PROCESSING: 'processing',
   SENT: 'sent',
+  DELIVERED: 'delivered',
+  READ: 'read',
   FAILED: 'failed',
 });
 
@@ -60,6 +63,8 @@ export const AUDIT_ACTIONS = Object.freeze({
   NOTIFICATION_QUEUED: 'NOTIFICATION_QUEUED',
   NOTIFICATION_RESENT: 'NOTIFICATION_RESENT',
   NOTIFICATION_DELETED: 'NOTIFICATION_DELETED',
+  WHATSAPP_TEST_SENT: 'WHATSAPP_TEST_SENT',
+  WHATSAPP_WEBHOOK_PROCESSED: 'WHATSAPP_WEBHOOK_PROCESSED',
   SCAN_ATTEMPT: 'SCAN_ATTEMPT',
   PASSWORD_CHANGED: 'PASSWORD_CHANGED',
 });

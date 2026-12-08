@@ -40,3 +40,29 @@ services:
         sync: false
       - key: SMS_PROVIDER
         value: mock
+      - key: DEFAULT_PHONE_COUNTRY_CODE
+        value: "91"
+      - key: WHATSAPP_PROVIDER
+        value: meta
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_BUSINESS_ACCOUNT_ID
+        sync: false
+      - key: WHATSAPP_API_VERSION
+        value: v22.0
+      - key: WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_TEMPLATE_NAME
+        sync: false
+      - key: WHATSAPP_TEMPLATE_LANGUAGE
+        value: en
+      - key: WHATSAPP_TEMPLATE_URL_PARAM_MODE
+        value: token
+      - key: WHATSAPP_TEST_TEMPLATE_NAME
+        value: hello_world
+      - key: WHATSAPP_TEST_TEMPLATE_LANGUAGE
+        value: en_US

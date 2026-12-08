@@ -6,19 +6,19 @@ const notificationSchema = new mongoose.Schema(
     eventId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Event',
-      required: true,
+      default: null,
       index: true,
     },
     attendeeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Attendee',
-      required: true,
+      default: null,
       index: true,
     },
     qrTokenId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'QRCodeToken',
-      required: true,
+      default: null,
     },
     channel: {
       type: String,
@@ -30,6 +30,26 @@ const notificationSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
+    },
+    recipientNumber: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    messageType: {
+      type: String,
+      enum: ['qr_invitation', 'qr_resend', 'test'],
+      default: 'qr_invitation',
+    },
+    templateName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    templateLanguage: {
+      type: String,
+      trim: true,
+      default: '',
     },
     status: {
       type: String,
@@ -58,13 +78,44 @@ const notificationSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    errorMessage: {
+      type: String,
+      default: '',
+    },
     providerMessageId: {
       type: String,
       default: '',
+      index: true,
+    },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      default: undefined,
     },
     sentAt: {
       type: Date,
       default: null,
+    },
+    deliveredAt: {
+      type: Date,
+      default: null,
+    },
+    readAt: {
+      type: Date,
+      default: null,
+    },
+    webhookEvents: {
+      type: [
+        {
+          eventKey: String,
+          status: String,
+          timestamp: Date,
+          errorCode: String,
+          errorMessage: String,
+          receivedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
     },
   },
   {
@@ -74,5 +125,7 @@ const notificationSchema = new mongoose.Schema(
 
 notificationSchema.index({ status: 1, nextRetryAt: 1 });
 notificationSchema.index({ eventId: 1, channel: 1, status: 1 });
+notificationSchema.index({ attendeeId: 1, qrTokenId: 1, channel: 1, status: 1 });
+notificationSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
 export const Notification = mongoose.model('Notification', notificationSchema);

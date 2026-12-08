@@ -37,6 +37,7 @@ import SendIcon from '@mui/icons-material/Send';
 import QrCode2Icon from '@mui/icons-material/QrCode2';
 import EmailIcon from '@mui/icons-material/Email';
 import SmsIcon from '@mui/icons-material/Sms';
+import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import ClearIcon from '@mui/icons-material/Clear';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
@@ -71,6 +72,7 @@ export function AttendeesPage() {
     attendeeCode: '',
     lunchEligible: true,
     dinnerEligible: true,
+    whatsappOptIn: false,
     isActive: true,
   });
 
@@ -126,6 +128,7 @@ export function AttendeesPage() {
       attendeeCode: '',
       lunchEligible: true,
       dinnerEligible: true,
+      whatsappOptIn: false,
       isActive: true,
     });
     setDialogOpen(true);
@@ -141,6 +144,7 @@ export function AttendeesPage() {
       attendeeCode: att.attendeeCode,
       lunchEligible: att.lunchEligible,
       dinnerEligible: att.dinnerEligible,
+      whatsappOptIn: Boolean(att.whatsappOptIn),
       isActive: att.isActive,
     });
     setDialogOpen(true);
@@ -158,6 +162,7 @@ export function AttendeesPage() {
           phone: form.phone,
           lunchEligible: form.lunchEligible,
           dinnerEligible: form.dinnerEligible,
+          whatsappOptIn: form.whatsappOptIn,
           isActive: form.isActive,
         });
         setNotice('Attendee updated.');
@@ -169,8 +174,13 @@ export function AttendeesPage() {
           ...(form.attendeeCode ? { attendeeCode: form.attendeeCode } : {}),
           lunchEligible: form.lunchEligible,
           dinnerEligible: form.dinnerEligible,
+          whatsappOptIn: form.whatsappOptIn,
         });
-        setNotice('Attendee registered, QR generated, and Email/SMS queued.');
+        setNotice(
+          form.whatsappOptIn
+            ? 'Attendee registered, QR generated, and Email/WhatsApp queued.'
+            : 'Attendee registered, QR generated, and Email/SMS queued.'
+        );
       }
       setDialogOpen(false);
       await loadAttendees();
@@ -216,19 +226,23 @@ export function AttendeesPage() {
     }
   };
 
-  const handleResend = async (attendeeId) => {
+  const handleResend = async (attendeeId, channels = ['email', 'whatsapp']) => {
     setError('');
     setNotice('');
     setWarning('');
     try {
-      const res = await api.post(`/notifications/attendee/${attendeeId}/resend`, {});
+      const res = await api.post(`/notifications/attendee/${attendeeId}/resend`, {
+        channels,
+      });
       const d = res.data.data;
       if (d.errors?.length) {
         setError(`Delivery error: ${d.errors.join(' | ')}`);
       } else {
-        setNotice(`Queued ${d.queuedCount} notification(s) (sent immediately: ${d.sentCount}).`);
+        setNotice(
+          `Queued ${d.queuedCount} notification(s) via ${channels.join(' & ').toUpperCase()} (sent immediately: ${d.sentCount}).`
+        );
       }
-      if (d.smsProvider === 'mock') {
+      if (channels.includes('sms') && d.smsProvider === 'mock') {
         setWarning('SMS_PROVIDER is set to "mock" on the server, so SMS messages are only logged in server console (configure twilio, brevo, or webhook in server/.env for real mobile SMS).');
       }
     } catch (err) {
@@ -277,7 +291,14 @@ export function AttendeesPage() {
           `QR notifications processed for ${d.attendeeCount} attendee(s): ${d.queuedCount} queued${d.sentCount ? `, ${d.sentCount} sent immediately` : ''}.`
         );
       }
-      if (channels.includes('sms') && d.smsProvider === 'mock') {
+      if (d.skipped?.length) {
+        setWarning(
+          `${d.skipped.length} notification(s) skipped (e.g. missing WhatsApp opt-in or duplicate prevention): ${d.skipped
+            .slice(0, 3)
+            .map((s) => `${s.name}: ${s.reason}`)
+            .join('; ')}`
+        );
+      } else if (channels.includes('sms') && d.smsProvider === 'mock') {
         setWarning('SMS_PROVIDER is set to "mock" on the server, so real mobile SMS messages are not sent until you configure twilio, brevo, or webhook in server/.env.');
       }
       if (!sendToAll) setSelectedIds([]);
@@ -433,9 +454,19 @@ export function AttendeesPage() {
                     variant="contained"
                     startIcon={<SendIcon />}
                     disabled={sendingBulk}
-                    onClick={() => handleBulkSendQR({ channels: ['email', 'sms'] })}
+                    onClick={() => handleBulkSendQR({ channels: ['email', 'whatsapp'] })}
                   >
-                    Send Email & SMS ({selectedIds.length})
+                    Email & WhatsApp ({selectedIds.length})
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="success"
+                    startIcon={<WhatsAppIcon />}
+                    disabled={sendingBulk}
+                    onClick={() => handleBulkSendQR({ channels: ['whatsapp'] })}
+                  >
+                    WhatsApp Only
                   </Button>
                   <Button
                     size="small"
@@ -475,15 +506,29 @@ export function AttendeesPage() {
                   </Button>
                 </>
               ) : (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<SendIcon />}
-                  disabled={sendingBulk || attendeesData.items.length === 0}
-                  onClick={() => handleBulkSendQR({ channels: ['email', 'sms'], sendToAll: true })}
-                >
-                  Send QR to All Active{selectedEventId ? ' (Selected Event)' : ''}
-                </Button>
+                <>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="success"
+                    startIcon={<WhatsAppIcon />}
+                    disabled={sendingBulk || attendeesData.items.length === 0}
+                    onClick={() => handleBulkSendQR({ channels: ['whatsapp'], sendToAll: true })}
+                  >
+                    WhatsApp All Eligible{selectedEventId ? ' (Event)' : ''}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<SendIcon />}
+                    disabled={sendingBulk || attendeesData.items.length === 0}
+                    onClick={() =>
+                      handleBulkSendQR({ channels: ['email', 'whatsapp'], sendToAll: true })
+                    }
+                  >
+                    Email & WhatsApp All{selectedEventId ? ' (Event)' : ''}
+                  </Button>
+                </>
               )}
             </Stack>
           </Stack>
@@ -527,9 +572,19 @@ export function AttendeesPage() {
                     <Typography variant="body2" fontWeight={600}>
                       {att.name}
                     </Typography>
-                    <Typography variant="caption" color="text.secondary">
+                    <Typography variant="caption" color="text.secondary" display="block">
                       {att.email} • {att.phone}
                     </Typography>
+                    {att.whatsappOptIn && (
+                      <Chip
+                        size="small"
+                        icon={<WhatsAppIcon />}
+                        label="WA Opt-In"
+                        color="success"
+                        variant="outlined"
+                        sx={{ mt: 0.5, height: 20, fontSize: 11 }}
+                      />
+                    )}
                   </TableCell>
                   <TableCell>{att.eventId?.name || '-'}</TableCell>
                   <TableCell>
@@ -563,10 +618,28 @@ export function AttendeesPage() {
                         <QrCode2Icon fontSize="small" />
                       </IconButton>
                     </Tooltip>
-                    <Tooltip title="Resend Email & SMS QR">
-                      <IconButton size="small" onClick={() => handleResend(att._id)}>
-                        <SendIcon fontSize="small" />
+                    <Tooltip title="Resend Email QR">
+                      <IconButton size="small" onClick={() => handleResend(att._id, ['email'])}>
+                        <EmailIcon fontSize="small" />
                       </IconButton>
+                    </Tooltip>
+                    <Tooltip
+                      title={
+                        att.whatsappOptIn
+                          ? 'Send / Resend WhatsApp QR Invitation'
+                          : 'WhatsApp Opt-In disabled for attendee'
+                      }
+                    >
+                      <span>
+                        <IconButton
+                          size="small"
+                          color="success"
+                          disabled={!att.whatsappOptIn}
+                          onClick={() => handleResend(att._id, ['whatsapp'])}
+                        >
+                          <WhatsAppIcon fontSize="small" />
+                        </IconButton>
+                      </span>
                     </Tooltip>
                     <Tooltip title="Edit / Deactivate">
                       <IconButton size="small" onClick={() => openEdit(att)}>
@@ -672,6 +745,16 @@ export function AttendeesPage() {
                   label="Dinner Eligible"
                 />
               </Stack>
+              <FormControlLabel
+                control={
+                  <Switch
+                    color="success"
+                    checked={form.whatsappOptIn}
+                    onChange={(e) => setForm({ ...form, whatsappOptIn: e.target.checked })}
+                  />
+                }
+                label="WhatsApp Opt-In Consent (send QR pass via Meta WhatsApp Cloud API)"
+              />
               {editing && (
                 <FormControlLabel
                   control={
@@ -700,7 +783,7 @@ export function AttendeesPage() {
         <DialogContent dividers>
           <Stack spacing={2}>
             <Typography variant="body2" color="text.secondary">
-              Columns supported: <code>name</code>, <code>email</code>, <code>phone</code> (or <code>mobile</code>), optional <code>attendeeId</code>, <code>lunchEligible</code>, <code>dinnerEligible</code>.
+              Columns supported: <code>name</code>, <code>email</code>, <code>phone</code> (or <code>mobile</code>), optional <code>attendeeId</code>, <code>lunchEligible</code>, <code>dinnerEligible</code>, <code>whatsappOptIn</code>.
             </Typography>
             <FormControl fullWidth size="small">
               <InputLabel>Target Event</InputLabel>

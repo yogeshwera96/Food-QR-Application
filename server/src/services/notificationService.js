@@ -1,8 +1,11 @@
+import crypto from 'node:crypto';
+import mongoose from 'mongoose';
 import nodemailer from 'nodemailer';
 import {
   AUDIT_ACTIONS,
   NOTIFICATION_CHANNELS,
   NOTIFICATION_STATUS,
+  formatWhatsAppNumber,
 } from '@food-qr/shared';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
@@ -12,6 +15,11 @@ import { Event } from '../models/Event.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { getActiveQRMaterialForAttendee, renderQRPngBuffer } from './qrService.js';
 import { recordAudit } from './auditService.js';
+import {
+  getWhatsAppConfigSummary,
+  sendTestWhatsAppMessage,
+  sendWhatsAppQrInvitation,
+} from './whatsappService.js';
 
 let cachedTransporter = null;
 
@@ -270,33 +278,165 @@ export async function dispatchSmsNotification({ event, attendee, qrData }) {
   throw new Error(`Unsupported SMS provider: ${env.SMS_PROVIDER}`);
 }
 
-export async function enqueueAttendeeNotifications({
+export async function enqueueAttendeeNotificationsWithReport({
   eventId,
   attendee,
   qrTokenId,
   channels = [NOTIFICATION_CHANNELS.EMAIL, NOTIFICATION_CHANNELS.SMS],
+  preventDuplicates = false,
+  isResend = false,
+  idempotencyNonce = '',
 }) {
   const docs = [];
+  const skipped = [];
+  const activeStatuses = [
+    NOTIFICATION_STATUS.PENDING,
+    NOTIFICATION_STATUS.PROCESSING,
+  ];
+  const deliveredStatuses = [
+    NOTIFICATION_STATUS.PENDING,
+    NOTIFICATION_STATUS.PROCESSING,
+    NOTIFICATION_STATUS.SENT,
+    NOTIFICATION_STATUS.DELIVERED,
+    NOTIFICATION_STATUS.READ,
+  ];
+
   for (const channel of channels) {
+    if (channel === NOTIFICATION_CHANNELS.WHATSAPP) {
+      if (!attendee.whatsappOptIn) {
+        skipped.push({
+          attendeeId: attendee._id,
+          name: attendee.name,
+          channel,
+          reason: 'Attendee has not opted in to WhatsApp notifications',
+        });
+        continue;
+      }
+
+      const formattedNumber = formatWhatsAppNumber(
+        attendee.phone,
+        env.DEFAULT_PHONE_COUNTRY_CODE || '91'
+      );
+      if (!formattedNumber) {
+        skipped.push({
+          attendeeId: attendee._id,
+          name: attendee.name,
+          channel,
+          reason: 'Invalid mobile number for WhatsApp (valid country code / Indian 91 required)',
+        });
+        continue;
+      }
+
+      const statusSet = preventDuplicates || !isResend ? deliveredStatuses : activeStatuses;
+      const existing = await Notification.findOne({
+        attendeeId: attendee._id,
+        qrTokenId,
+        channel: NOTIFICATION_CHANNELS.WHATSAPP,
+        status: { $in: statusSet },
+      })
+        .select('_id status')
+        .lean();
+
+      if (existing) {
+        skipped.push({
+          attendeeId: attendee._id,
+          name: attendee.name,
+          channel,
+          reason: `Duplicate prevented: WhatsApp notification already ${existing.status}`,
+        });
+        continue;
+      }
+
+      const keySuffix = isResend
+        ? idempotencyNonce || crypto.randomUUID()
+        : 'initial';
+
+      docs.push({
+        eventId,
+        attendeeId: attendee._id,
+        qrTokenId,
+        channel,
+        recipient: formattedNumber,
+        recipientNumber: formattedNumber,
+        messageType: isResend ? 'qr_resend' : 'qr_invitation',
+        templateName: env.WHATSAPP_TEMPLATE_NAME || '',
+        templateLanguage: env.WHATSAPP_TEMPLATE_LANGUAGE || 'en',
+        idempotencyKey: `wa:${attendee._id}:${qrTokenId}:${keySuffix}`,
+        status: NOTIFICATION_STATUS.PENDING,
+        attempts: 0,
+        maxAttempts: env.QUEUE_MAX_ATTEMPTS,
+        nextRetryAt: new Date(),
+      });
+      continue;
+    }
+
     const recipient = channel === NOTIFICATION_CHANNELS.EMAIL ? attendee.email : attendee.phone;
     if (!recipient) continue;
+
+    if (preventDuplicates) {
+      const existing = await Notification.findOne({
+        attendeeId: attendee._id,
+        qrTokenId,
+        channel,
+        status: { $in: deliveredStatuses },
+      })
+        .select('_id status')
+        .lean();
+      if (existing) {
+        skipped.push({
+          attendeeId: attendee._id,
+          name: attendee.name,
+          channel,
+          reason: `Duplicate prevented: ${channel.toUpperCase()} notification already ${existing.status}`,
+        });
+        continue;
+      }
+    }
+
     docs.push({
       eventId,
       attendeeId: attendee._id,
       qrTokenId,
       channel,
       recipient,
+      recipientNumber: channel === NOTIFICATION_CHANNELS.SMS ? recipient : '',
+      messageType: isResend ? 'qr_resend' : 'qr_invitation',
+      idempotencyKey: `${channel}:${attendee._id}:${qrTokenId}:${isResend ? idempotencyNonce || crypto.randomUUID() : 'initial'}`,
       status: NOTIFICATION_STATUS.PENDING,
       attempts: 0,
       maxAttempts: env.QUEUE_MAX_ATTEMPTS,
       nextRetryAt: new Date(),
     });
   }
-  if (!docs.length) return [];
-  return Notification.insertMany(docs);
+
+  if (!docs.length) {
+    return { notifications: [], skipped };
+  }
+
+  try {
+    const notifications = await Notification.insertMany(docs, { ordered: false });
+    return { notifications, skipped };
+  } catch (err) {
+    // Handle idempotency duplicate key race gracefully without failing whole batch
+    if (err.code === 11000 && Array.isArray(err.insertedDocs)) {
+      return { notifications: err.insertedDocs, skipped };
+    }
+    throw err;
+  }
 }
 
-export async function resendAttendeeNotifications(attendeeId, channels, actor, ipAddress = '') {
+export async function enqueueAttendeeNotifications(options) {
+  const { notifications } = await enqueueAttendeeNotificationsWithReport(options);
+  return notifications;
+}
+
+export async function resendAttendeeNotifications(
+  attendeeId,
+  channels,
+  actor,
+  ipAddress = '',
+  options = {}
+) {
   const attendee = await Attendee.findById(attendeeId);
   if (!attendee) {
     throw new AppError('Attendee not found', 404, 'ATTENDEE_NOT_FOUND');
@@ -305,13 +445,29 @@ export async function resendAttendeeNotifications(attendeeId, channels, actor, i
     throw new AppError('Cannot send notifications to a deactivated attendee', 400, 'ATTENDEE_INACTIVE');
   }
   const qrData = await getActiveQRMaterialForAttendee(attendee._id);
+  const targetChannels = channels?.length
+    ? channels
+    : [NOTIFICATION_CHANNELS.EMAIL, NOTIFICATION_CHANNELS.SMS];
 
-  const created = await enqueueAttendeeNotifications({
+  const isResend = options.isResend !== false;
+  const { notifications: created, skipped } = await enqueueAttendeeNotificationsWithReport({
     eventId: attendee.eventId,
     attendee,
     qrTokenId: qrData.qrToken._id,
-    channels: channels?.length ? channels : [NOTIFICATION_CHANNELS.EMAIL, NOTIFICATION_CHANNELS.SMS],
+    channels: targetChannels,
+    isResend,
+    preventDuplicates: Boolean(options.preventDuplicates),
+    idempotencyNonce: options.idempotencyKey || '',
   });
+
+  if (
+    created.length === 0 &&
+    skipped.length > 0 &&
+    targetChannels.length === 1 &&
+    targetChannels[0] === NOTIFICATION_CHANNELS.WHATSAPP
+  ) {
+    throw new AppError(skipped[0].reason, 400, 'WHATSAPP_NOTIFICATION_SKIPPED');
+  }
 
   await recordAudit({
     actor,
@@ -319,7 +475,7 @@ export async function resendAttendeeNotifications(attendeeId, channels, actor, i
     entityType: 'Attendee',
     entityId: attendee._id,
     eventId: attendee.eventId,
-    details: { channels: created.map((c) => c.channel) },
+    details: { channels: created.map((c) => c.channel), skippedCount: skipped.length },
     ipAddress,
   });
 
@@ -327,7 +483,14 @@ export async function resendAttendeeNotifications(attendeeId, channels, actor, i
 }
 
 export async function bulkResendNotifications(
-  { attendeeIds = [], eventId = '', sendToAll = false, channels },
+  {
+    attendeeIds = [],
+    eventId = '',
+    sendToAll = false,
+    channels,
+    preventDuplicates = false,
+    isResend = true,
+  },
   actor,
   ipAddress = ''
 ) {
@@ -356,13 +519,19 @@ export async function bulkResendNotifications(
   for (const attendee of attendees) {
     try {
       const qrData = await getActiveQRMaterialForAttendee(attendee._id);
-      const created = await enqueueAttendeeNotifications({
-        eventId: attendee.eventId,
-        attendee,
-        qrTokenId: qrData.qrToken._id,
-        channels: targetChannels,
-      });
+      const { notifications: created, skipped: attSkipped } =
+        await enqueueAttendeeNotificationsWithReport({
+          eventId: attendee.eventId,
+          attendee,
+          qrTokenId: qrData.qrToken._id,
+          channels: targetChannels,
+          isResend,
+          preventDuplicates,
+        });
       queuedCount += created.length;
+      if (attSkipped.length) {
+        skipped.push(...attSkipped);
+      }
     } catch (err) {
       skipped.push({
         attendeeId: attendee._id,
@@ -380,8 +549,10 @@ export async function bulkResendNotifications(
     details: {
       attendeeCount: attendees.length,
       queuedCount,
+      skippedCount: skipped.length,
       channels: targetChannels,
       sendToAll,
+      preventDuplicates,
     },
     ipAddress,
   });
@@ -392,6 +563,7 @@ export async function bulkResendNotifications(
     skipped,
     smsProvider: env.SMS_PROVIDER,
     emailProvider: env.BREVO_API_KEY ? 'brevo' : env.SMTP_HOST ? 'smtp' : 'local_json',
+    whatsappConfig: getWhatsAppConfigSummary(),
   };
 }
 
@@ -409,11 +581,22 @@ export async function retryNotificationById(notificationId, actor, ipAddress = '
   const qrData = await getActiveQRMaterialForAttendee(attendee._id);
   existing.qrTokenId = qrData.qrToken._id;
   existing.recipient =
-    existing.channel === NOTIFICATION_CHANNELS.EMAIL ? attendee.email : attendee.phone;
+    existing.channel === NOTIFICATION_CHANNELS.EMAIL
+      ? attendee.email
+      : existing.channel === NOTIFICATION_CHANNELS.WHATSAPP
+        ? formatWhatsAppNumber(attendee.phone, env.DEFAULT_PHONE_COUNTRY_CODE || '91') || attendee.phone
+        : attendee.phone;
+  if (existing.channel === NOTIFICATION_CHANNELS.WHATSAPP) {
+    existing.recipientNumber = existing.recipient;
+    existing.messageType = 'qr_resend';
+    existing.deliveredAt = null;
+    existing.readAt = null;
+  }
   existing.status = NOTIFICATION_STATUS.PENDING;
   existing.attempts = 0;
   existing.nextRetryAt = new Date();
   existing.lastError = '';
+  existing.errorMessage = '';
   existing.lockedAt = null;
   await existing.save();
 
@@ -430,24 +613,61 @@ export async function retryNotificationById(notificationId, actor, ipAddress = '
   return existing;
 }
 
+export async function getWhatsAppDashboardStats({ eventId } = {}) {
+  const match = { channel: NOTIFICATION_CHANNELS.WHATSAPP };
+  if (eventId && mongoose.Types.ObjectId.isValid(eventId)) {
+    match.eventId = new mongoose.Types.ObjectId(eventId);
+  }
+
+  const rows = await Notification.aggregate([
+    { $match: match },
+    { $group: { _id: '$status', count: { $sum: 1 } } },
+  ]);
+
+  const counts = {
+    total: 0,
+    pending: 0,
+    processing: 0,
+    sent: 0,
+    delivered: 0,
+    read: 0,
+    failed: 0,
+  };
+
+  for (const row of rows) {
+    if (row._id && Object.hasOwn(counts, row._id)) {
+      counts[row._id] = row.count;
+    }
+    counts.total += row.count;
+  }
+
+  return counts;
+}
+
 export async function listNotifications({ eventId, channel, status, page = 1, limit = 25 }) {
   const filter = {};
-  if (eventId) filter.eventId = eventId;
-  if (channel) filter.channel = channel;
-  if (status) filter.status = status;
+  const aggregateMatch = {};
+  if (eventId) {
+    filter.eventId = eventId;
+    if (mongoose.Types.ObjectId.isValid(eventId)) {
+      aggregateMatch.eventId = new mongoose.Types.ObjectId(eventId);
+    }
+  }
+  if (channel) filter.channel = String(channel).toLowerCase();
+  if (status) filter.status = String(status).toLowerCase();
 
   const skip = (page - 1) * limit;
-  const [items, total, summaryAgg] = await Promise.all([
+  const [items, total, summaryAgg, whatsappStats] = await Promise.all([
     Notification.find(filter)
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
-      .populate('attendeeId', 'name attendeeCode email phone')
-      .populate('eventId', 'name')
+      .populate('attendeeId', 'name attendeeCode email phone whatsappOptIn')
+      .populate('eventId', 'name date venue')
       .lean(),
     Notification.countDocuments(filter),
     Notification.aggregate([
-      ...(eventId ? [{ $match: { eventId: filter.eventId } }] : []),
+      ...(Object.keys(aggregateMatch).length ? [{ $match: aggregateMatch }] : []),
       {
         $group: {
           _id: { channel: '$channel', status: '$status' },
@@ -455,11 +675,14 @@ export async function listNotifications({ eventId, channel, status, page = 1, li
         },
       },
     ]),
+    getWhatsAppDashboardStats({ eventId }),
   ]);
 
   return {
     items,
     summary: summaryAgg,
+    whatsappStats,
+    whatsappConfig: getWhatsAppConfigSummary(),
     pagination: {
       page,
       limit,
@@ -476,7 +699,9 @@ export async function processSingleNotification(job) {
   ]);
 
   if (!event || !attendee || !attendee.isActive) {
-    throw new Error('Event or active attendee missing');
+    const err = new Error('Event or active attendee missing');
+    err.isPermanent = true;
+    throw err;
   }
 
   const qrData = await getActiveQRMaterialForAttendee(attendee._id);
@@ -484,7 +709,135 @@ export async function processSingleNotification(job) {
   if (job.channel === NOTIFICATION_CHANNELS.EMAIL) {
     return dispatchEmailNotification({ event, attendee, qrData });
   }
+  if (job.channel === NOTIFICATION_CHANNELS.WHATSAPP) {
+    return sendWhatsAppQrInvitation({ event, attendee, qrData });
+  }
   return dispatchSmsNotification({ event, attendee, qrData });
+}
+
+export async function sendTestWhatsApp({ to, templateName, languageCode, bodyParams }, actor, ipAddress = '') {
+  const formattedTo = formatWhatsAppNumber(to, env.DEFAULT_PHONE_COUNTRY_CODE || '91');
+  if (!formattedTo) {
+    throw new AppError(
+      'Invalid mobile number for WhatsApp. Use a 10-digit Indian number or E.164 with country code (e.g. 919876543210).',
+      400,
+      'INVALID_WHATSAPP_NUMBER'
+    );
+  }
+
+  const resolvedTemplate = String(templateName || env.WHATSAPP_TEST_TEMPLATE_NAME || 'hello_world').trim();
+  const resolvedLang = String(languageCode || env.WHATSAPP_TEST_TEMPLATE_LANGUAGE || 'en_US').trim();
+
+  try {
+    const result = await sendTestWhatsAppMessage({
+      to: formattedTo,
+      templateName: resolvedTemplate,
+      languageCode: resolvedLang,
+      bodyParams,
+    });
+
+    const record = await Notification.create({
+      channel: NOTIFICATION_CHANNELS.WHATSAPP,
+      recipient: result.recipientNumber,
+      recipientNumber: result.recipientNumber,
+      messageType: 'test',
+      templateName: result.templateName,
+      templateLanguage: result.templateLanguage,
+      providerMessageId: result.providerMessageId,
+      status: NOTIFICATION_STATUS.SENT,
+      attempts: 1,
+      maxAttempts: 1,
+      sentAt: new Date(),
+      idempotencyKey: `wa-test:${crypto.randomUUID()}`,
+    });
+
+    await recordAudit({
+      actor,
+      action: AUDIT_ACTIONS.WHATSAPP_TEST_SENT,
+      entityType: 'Notification',
+      entityId: record._id,
+      details: {
+        recipientNumber: result.recipientNumber,
+        templateName: result.templateName,
+        providerMessageId: result.providerMessageId,
+      },
+      ipAddress,
+    });
+
+    return record;
+  } catch (err) {
+    await Notification.create({
+      channel: NOTIFICATION_CHANNELS.WHATSAPP,
+      recipient: formattedTo,
+      recipientNumber: formattedTo,
+      messageType: 'test',
+      templateName: resolvedTemplate,
+      templateLanguage: resolvedLang,
+      status: NOTIFICATION_STATUS.FAILED,
+      attempts: 1,
+      maxAttempts: 1,
+      lastError: err.message,
+      errorMessage: err.message,
+      idempotencyKey: `wa-test-err:${crypto.randomUUID()}`,
+    });
+
+    throw new AppError(err.message, err.statusCode || 502, err.code || 'WHATSAPP_API_ERROR');
+  }
+}
+
+export async function resendFailedWhatsAppNotifications({ eventId } = {}, actor, ipAddress = '') {
+  const filter = {
+    channel: NOTIFICATION_CHANNELS.WHATSAPP,
+    status: NOTIFICATION_STATUS.FAILED,
+    attendeeId: { $ne: null },
+  };
+  if (eventId) filter.eventId = eventId;
+
+  const failedDocs = await Notification.find(filter).sort({ createdAt: -1 }).limit(200);
+  if (!failedDocs.length) {
+    return { requeuedCount: 0, skippedCount: 0 };
+  }
+
+  let requeuedCount = 0;
+  let skippedCount = 0;
+
+  for (const doc of failedDocs) {
+    const attendee = await Attendee.findById(doc.attendeeId).lean();
+    if (!attendee || !attendee.isActive || !attendee.whatsappOptIn) {
+      skippedCount += 1;
+      continue;
+    }
+    try {
+      const qrData = await getActiveQRMaterialForAttendee(attendee._id);
+      doc.qrTokenId = qrData.qrToken._id;
+      const formatted = formatWhatsAppNumber(attendee.phone, env.DEFAULT_PHONE_COUNTRY_CODE || '91');
+      doc.recipient = formatted || attendee.phone;
+      doc.recipientNumber = formatted || attendee.phone;
+      doc.status = NOTIFICATION_STATUS.PENDING;
+      doc.attempts = 0;
+      doc.nextRetryAt = new Date();
+      doc.lastError = '';
+      doc.errorMessage = '';
+      doc.deliveredAt = null;
+      doc.readAt = null;
+      doc.lockedAt = null;
+      await doc.save();
+      requeuedCount += 1;
+    } catch {
+      skippedCount += 1;
+    }
+  }
+
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.NOTIFICATION_RESENT,
+    entityType: 'NotificationBulk',
+    eventId: eventId || null,
+    details: { channel: 'whatsapp', requeuedCount, skippedCount },
+    ipAddress,
+  });
+
+  return { requeuedCount, skippedCount };
 }
 
 export async function deleteNotification(notificationId, actor, ipAddress = '') {

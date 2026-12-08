@@ -45,8 +45,12 @@ function extractRowFields(rawRow) {
   const photoUrl = String(lowered.photourl || lowered.photo || '').trim();
   const lunchEligible = parseBoolFlag(lowered.luncheligible ?? lowered.lunch, true);
   const dinnerEligible = parseBoolFlag(lowered.dinnereligible ?? lowered.dinner, true);
+  const whatsappOptIn = parseBoolFlag(
+    lowered.whatsappoptin ?? lowered.whatsapp ?? lowered.whatsappconsent ?? lowered.optin,
+    false
+  );
 
-  return { name, email, phone, attendeeCode, photoUrl, lunchEligible, dinnerEligible };
+  return { name, email, phone, attendeeCode, photoUrl, lunchEligible, dinnerEligible, whatsappOptIn };
 }
 
 async function reserveEventCapacity(eventId, count = 1) {
@@ -98,6 +102,7 @@ export async function createAttendee({ eventId, data, actor, ipAddress = '' }) {
   const event = await reserveEventCapacity(eventId, 1);
 
   try {
+    const whatsappOptIn = Boolean(data.whatsappOptIn);
     const attendee = await Attendee.create({
       eventId: event._id,
       attendeeCode,
@@ -107,6 +112,8 @@ export async function createAttendee({ eventId, data, actor, ipAddress = '' }) {
       photoUrl: data.photoUrl || '',
       lunchEligible: data.lunchEligible ?? true,
       dinnerEligible: data.dinnerEligible ?? true,
+      whatsappOptIn,
+      whatsappOptInAt: whatsappOptIn ? new Date() : null,
     });
 
     const issued = await issueQRTokenForAttendee({
@@ -117,11 +124,17 @@ export async function createAttendee({ eventId, data, actor, ipAddress = '' }) {
       ipAddress,
     });
 
+    const registrationChannels = [NOTIFICATION_CHANNELS.EMAIL, NOTIFICATION_CHANNELS.SMS];
+    if (attendee.whatsappOptIn) {
+      registrationChannels.push(NOTIFICATION_CHANNELS.WHATSAPP);
+    }
+
     await enqueueAttendeeNotifications({
       eventId: event._id,
       attendee,
       qrTokenId: issued.qrToken._id,
-      channels: [NOTIFICATION_CHANNELS.EMAIL, NOTIFICATION_CHANNELS.SMS],
+      channels: registrationChannels,
+      preventDuplicates: true,
     });
     triggerQueueDrain();
 
@@ -271,6 +284,8 @@ export async function bulkImportAttendees({ eventId, buffer, filename, actor, ip
           photoUrl: row.photoUrl || '',
           lunchEligible: row.lunchEligible,
           dinnerEligible: row.dinnerEligible,
+          whatsappOptIn: Boolean(row.whatsappOptIn),
+          whatsappOptInAt: row.whatsappOptIn ? new Date() : null,
         });
 
         const issued = await issueQRTokenForAttendee({
@@ -281,11 +296,17 @@ export async function bulkImportAttendees({ eventId, buffer, filename, actor, ip
           ipAddress,
         });
 
+        const rowChannels = [NOTIFICATION_CHANNELS.EMAIL, NOTIFICATION_CHANNELS.SMS];
+        if (attendee.whatsappOptIn) {
+          rowChannels.push(NOTIFICATION_CHANNELS.WHATSAPP);
+        }
+
         await enqueueAttendeeNotifications({
           eventId: event._id,
           attendee,
           qrTokenId: issued.qrToken._id,
-          channels: [NOTIFICATION_CHANNELS.EMAIL, NOTIFICATION_CHANNELS.SMS],
+          channels: rowChannels,
+          preventDuplicates: true,
         });
 
         imported.push(attendee);
@@ -410,6 +431,10 @@ export async function updateAttendee(attendeeId, updates, actor, ipAddress = '')
   if (updates.photoUrl !== undefined) attendee.photoUrl = updates.photoUrl;
   if (updates.lunchEligible !== undefined) attendee.lunchEligible = updates.lunchEligible;
   if (updates.dinnerEligible !== undefined) attendee.dinnerEligible = updates.dinnerEligible;
+  if (updates.whatsappOptIn !== undefined) {
+    attendee.whatsappOptIn = Boolean(updates.whatsappOptIn);
+    attendee.whatsappOptInAt = attendee.whatsappOptIn ? attendee.whatsappOptInAt || new Date() : null;
+  }
   if (updates.isActive !== undefined) attendee.isActive = updates.isActive;
 
   try {
