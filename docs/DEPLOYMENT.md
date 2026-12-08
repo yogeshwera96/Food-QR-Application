@@ -52,7 +52,7 @@
    - `CLIENT_URL=https://your-vercel-app.vercel.app`
    - `PUBLIC_PASS_BASE_URL=https://your-vercel-app.vercel.app/pass`
    - `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` (for initial bootstrap if no admin exists)
-   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+   - `BREVO_API_KEY` (recommended HTTPS transactional email via Brevo) or `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` (must be a verified sender in Brevo/SMTP)
    - `SMS_PROVIDER=twilio` (or `webhook` / `mock`) and provider keys.
 4. Verify `https://<your-render-service>.onrender.com/api/health` returns `{ "status": "ok", "database": "connected" }`.
 

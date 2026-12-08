@@ -48,17 +48,22 @@ function escapeHtml(value) {
     .replaceAll("'", '&#39;');
 }
 
-export async function dispatchEmailNotification({ event, attendee, qrData }) {
-  const transporter = getMailTransporter();
-  const qrBuffer = await renderQRPngBuffer(qrData.rawToken);
-  const eventDate = new Date(event.date).toLocaleDateString('en-US', {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  });
+function parseFromAddress(fromStr) {
+  const match = String(fromStr || '').match(/^(?:"?([^"]*)"?\s*)?<([^>]+)>$/);
+  if (match) {
+    return {
+      name: (match[1] || 'Smart Food QR').trim(),
+      email: match[2].trim(),
+    };
+  }
+  return {
+    name: 'Smart Food QR',
+    email: String(fromStr || 'no-reply@conference.local').trim(),
+  };
+}
 
-  const html = `
+function buildEmailHtml({ event, attendee, qrData, eventDate, imgSrc }) {
+  return `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #0f172a; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
       <div style="background: #0f766e; color: #ffffff; padding: 24px;">
         <h1 style="margin: 0; font-size: 22px;">${escapeHtml(event.name)}</h1>
@@ -74,7 +79,7 @@ export async function dispatchEmailNotification({ event, attendee, qrData }) {
           <tr><td style="padding: 8px 12px; color: #475569;">Meal Eligibility</td><td style="padding: 8px 12px;">${attendee.lunchEligible ? 'Lunch' : ''}${attendee.lunchEligible && attendee.dinnerEligible ? ' & ' : ''}${attendee.dinnerEligible ? 'Dinner' : ''}${!attendee.lunchEligible && !attendee.dinnerEligible ? 'None' : ''}</td></tr>
         </table>
         <div style="text-align: center; margin: 24px 0;">
-          <img src="cid:food-qr-pass" alt="Food Pass QR Code" style="width: 240px; height: 240px; border: 8px solid #f1f5f9; border-radius: 12px;" />
+          <img src="${imgSrc}" alt="Food Pass QR Code" style="width: 240px; height: 240px; border: 8px solid #f1f5f9; border-radius: 12px;" />
         </div>
         <p style="font-size: 13px; color: #475569;">
           You can also open your mobile pass link anytime: <a href="${escapeHtml(qrData.passUrl)}">View Mobile QR Pass</a>
@@ -85,12 +90,70 @@ export async function dispatchEmailNotification({ event, attendee, qrData }) {
       </div>
     </div>
   `;
+}
+
+export async function dispatchEmailNotification({ event, attendee, qrData }) {
+  const qrBuffer = await renderQRPngBuffer(qrData.rawToken);
+  const eventDate = new Date(event.date).toLocaleDateString('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+  const subject = `[${event.name}] Your Food Distribution QR Pass (${attendee.attendeeCode})`;
+  const textContent = `Hello ${attendee.name},\n\nEvent: ${event.name}\nAttendee ID: ${attendee.attendeeCode}\nDate: ${eventDate}\nVenue: ${event.venue}\n\nPresent the attached QR code at the food counter, or open: ${qrData.passUrl}`;
+
+  if (env.BREVO_API_KEY && !env.isTest) {
+    const base64Qr = qrBuffer.toString('base64');
+    const htmlContent = buildEmailHtml({
+      event,
+      attendee,
+      qrData,
+      eventDate,
+      imgSrc: `data:image/png;base64,${base64Qr}`,
+    });
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': env.BREVO_API_KEY,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: parseFromAddress(env.SMTP_FROM),
+        to: [{ email: attendee.email, name: attendee.name }],
+        subject,
+        htmlContent,
+        textContent,
+        attachment: [
+          {
+            name: `food-pass-${attendee.attendeeCode}.png`,
+            content: base64Qr,
+          },
+        ],
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.message || `Brevo API error (${res.status})`);
+    }
+    return data.messageId || `brevo-${Date.now()}`;
+  }
+
+  const transporter = getMailTransporter();
+  const html = buildEmailHtml({
+    event,
+    attendee,
+    qrData,
+    eventDate,
+    imgSrc: 'cid:food-qr-pass',
+  });
 
   const info = await transporter.sendMail({
     from: env.SMTP_FROM,
     to: attendee.email,
-    subject: `[${event.name}] Your Food Distribution QR Pass (${attendee.attendeeCode})`,
-    text: `Hello ${attendee.name},\n\nEvent: ${event.name}\nAttendee ID: ${attendee.attendeeCode}\nDate: ${eventDate}\nVenue: ${event.venue}\n\nPresent the attached QR code at the food counter, or open: ${qrData.passUrl}`,
+    subject,
+    text: textContent,
     html,
     attachments: [
       {
