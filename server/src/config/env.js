@@ -86,7 +86,12 @@ export const env = {
   isProd,
   isDev: config.NODE_ENV === 'development',
   isTest,
-  allowedOrigins: config.CLIENT_URL.split(',')
-    .map((o) => o.trim())
-    .filter(Boolean),
+  allowedOrigins: Array.from(
+    new Set([
+      ...config.CLIENT_URL.split(',')
+        .map((o) => o.trim().replace(/\/+$/, ''))
+        .filter(Boolean),
+      'https://food-qr-application-l9fb.vercel.app',
+    ])
+  ),
 };

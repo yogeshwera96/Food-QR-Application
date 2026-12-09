@@ -26,20 +26,31 @@ export function createApp() {
   const app = express();
 
   app.set('trust proxy', 1);
+
+  const corsOptions = {
+    origin(origin, callback) {
+      const normalizedOrigin = origin ? origin.replace(/\/+$/, '') : '';
+      const isLocalDevOrigin =
+        env.isDev && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalizedOrigin);
+      if (
+        !origin ||
+        env.allowedOrigins.includes(normalizedOrigin) ||
+        isLocalDevOrigin ||
+        env.isTest
+      ) {
+        return callback(null, true);
+      }
+      return callback(new AppError('CORS origin not allowed', 403, 'CORS_NOT_ALLOWED'));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    optionsSuccessStatus: 204,
+  };
+
+  app.use(cors(corsOptions));
+  app.options('*', cors(corsOptions));
   app.use(helmet());
-  app.use(
-    cors({
-      origin(origin, callback) {
-        const isLocalDevOrigin =
-          env.isDev && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin || '');
-        if (!origin || env.allowedOrigins.includes(origin) || isLocalDevOrigin || env.isTest) {
-          return callback(null, true);
-        }
-        return callback(new AppError('CORS origin not allowed', 403, 'CORS_NOT_ALLOWED'));
-      },
-      credentials: true,
-    })
-  );
 
   if (!env.isTest) {
     app.use(pinoHttp({ logger }));
